@@ -2145,6 +2145,11 @@
     return keys;
   }
 
+  // File types with no text: the server sends no content or hunks, and the
+  // body is crit-blob-view.js (images, sizes) instead of a diff.
+  const BLOB_FILE_TYPES = { image: true, binary: true };
+  const BLOB_SIDES_BY_STATUS = { added: ['new'], untracked: ['new'], deleted: ['old'] };
+
   function pierreIsDocumentView(file) {
     if (file.viewMode === 'rendered') return !!fileRendererFor(file);
     return file.fileType === 'markdown' && (file.viewMode === 'document' || file.viewMode === 'rendered-diff');
@@ -2155,6 +2160,7 @@
   function pierrePlaceholderText(file) {
     if (file.lazy) return null;
     if (file.orphaned) return 'This file is no longer part of the review.';
+    if (BLOB_FILE_TYPES[file.fileType]) return 'Binary file';
     const noHunks = !file.diffHunks || file.diffHunks.length === 0;
     if (file.viewMode === 'document' || file.viewMode === 'rendered-diff' || file.viewMode === 'rendered' || !noHunks) return null;
     if (file.status === 'deleted') return 'This file was deleted.';
@@ -2189,6 +2195,8 @@
         if (c.scope === 'file' && !(hideResolved && c.resolved)) out.push(A.annotationForComment(c));
       }
       if (lineComments.length) out.push({ side: 'additions', lineNumber: 0, metadata: { kind: 'outdated', id: file.path } });
+      const fileForm = getFileComposeForm(file.path);
+      if (fileForm && !fileForm.editingId) out.push(A.annotationForForm(fileForm));
       out.push({ side: 'additions', lineNumber: 0, metadata: { kind: 'placeholder', id: file.path } });
       return out;
     }
@@ -2260,6 +2268,10 @@
     const file = getFileByPath(filePath);
     const text = file && pierrePlaceholderText(file);
     if (!text) return null;
+    if (BLOB_FILE_TYPES[file.fileType] && !file.orphaned) {
+      const version = [file.fileHash, session.base_ref, session.review_round].join(':');
+      return window.crit.blobView.build(file.path, file.fileType === 'image', version, BLOB_SIDES_BY_STATUS[file.status]).element;
+    }
     const el = document.createElement('div');
     el.className = 'diff-deleted-placeholder' + (file.orphaned ? ' orphaned-placeholder' : '') +
       (file.status === 'renamed' ? ' rename-placeholder' : '');

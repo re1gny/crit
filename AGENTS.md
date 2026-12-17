@@ -267,6 +267,7 @@ File-scoped (require `?path=X`):
 
 - `GET  /api/file?path=X` — file content + metadata
 - `GET  /api/file/diff?path=X` — diff hunks (git diff for code; inter-round diff for markdown)
+- `GET|HEAD /api/file/blob?path=X&side=old|new` — one side of a session file as raw bytes (old = diff base, or the previous round in files mode); 404 when that side does not exist. Same `sandbox` CSP + `nosniff` as `/files/`. Images, binaries and the SVG preview load through it (`web/crit-blob-view.js`); `/api/file` and `/api/file/diff` send no content or hunks for `file_type` `image` / `binary`
 - `GET|POST /api/file/comments?path=X` — list/add comments (10MB body limit on POST); a line comment with a stale `file_hash` returns 409
 - `PUT|DELETE /api/comment/{id}?path=X` — update or delete (10MB body limit on PUT)
 - `POST|PUT|DELETE /api/comment/{id}/replies[/{rid}]?path=X` — reply CRUD

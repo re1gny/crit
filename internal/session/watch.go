@@ -128,7 +128,6 @@ func (s *Session) RefreshFileList() {
 
 	// Apply ignore patterns
 	changes = config.FilterIgnored(changes, s.IgnorePatterns)
-	changes = filterBinary(changes)
 
 	existing, lazyEntries := s.snapshotFilesForRefresh()
 

@@ -875,41 +875,19 @@ func TestDetectFileType(t *testing.T) {
 		{"plan.md", languages, "code"},
 		{"deploy/app.cfg", languages, "code"},
 		{"main.go", languages, "code"},
+		{"image.PNG", config.LanguageRules{}, "image"},
+		{"photo.avif", config.LanguageRules{}, "image"},
+		{"notes/logo.png", languages, "image"},
+		{"icon.svg", config.LanguageRules{}, "code"},
+		{"lib.dylib", config.LanguageRules{}, "binary"},
+		{"archive.tar.gz", config.LanguageRules{}, "binary"},
+		{"font.woff2", config.LanguageRules{}, "binary"},
 	}
 	for _, tc := range tests {
 		got := detectFileType(tc.languages, tc.path)
 		if got != tc.expected {
 			t.Errorf("detectFileType(%q) = %q, want %q", tc.path, got, tc.expected)
 		}
-	}
-}
-
-func TestFilterBinary(t *testing.T) {
-	changes := []vcs.FileChange{
-		{Path: "main.go", Status: "modified"},
-		{Path: "lib.dylib", Status: "untracked"},
-		{Path: "README.md", Status: "added"},
-		{Path: "image.PNG", Status: "added"},
-		{Path: "archive.tar.gz", Status: "untracked"},
-		{Path: "Makefile", Status: "modified"},
-		{Path: ".gitignore", Status: "modified"},
-	}
-	got := filterBinary(changes)
-	want := []string{"main.go", "README.md", "Makefile", ".gitignore"}
-	if len(got) != len(want) {
-		t.Fatalf("filterBinary returned %d files, want %d", len(got), len(want))
-	}
-	for i, fc := range got {
-		if fc.Path != want[i] {
-			t.Errorf("filterBinary[%d].Path = %q, want %q", i, fc.Path, want[i])
-		}
-	}
-}
-
-func TestFilterBinaryEmpty(t *testing.T) {
-	got := filterBinary(nil)
-	if len(got) != 0 {
-		t.Errorf("filterBinary(nil) returned %d files, want 0", len(got))
 	}
 }
 

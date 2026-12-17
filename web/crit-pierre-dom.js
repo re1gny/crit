@@ -241,7 +241,7 @@
   // rendered document or a placeholder (deleted, binary, renamed, orphaned).
   // Loading stubs are real diffs and keep their rows.
   function isFileLevelOnly(host) {
-    return !!host.querySelector('.pierre-document, .diff-deleted-placeholder:not(.pierre-loading)');
+    return !!host.querySelector('.pierre-document, .crit-blob-view, .diff-deleted-placeholder:not(.pierre-loading)');
   }
 
   // Pierre only publishes --diffs-column-number-width in scroll mode (it

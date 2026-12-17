@@ -5535,6 +5535,65 @@ html[data-theme="light"] .toggle-btn.active {
   color: var(--crit-editor-fg-muted);
   font-size: 14px;
 }
+.crit-blob-view {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  padding: 16px 24px;
+}
+.crit-blob-side {
+  flex: 1 1 280px;
+  min-width: 0;
+  margin: 0;
+}
+.crit-blob-caption {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  margin-bottom: 8px;
+  font-size: 13px;
+  color: var(--crit-editor-fg-muted);
+}
+.crit-blob-label {
+  padding: 0 6px;
+  border-radius: 4px;
+  font-weight: 600;
+  color: var(--crit-editor-fg);
+}
+.crit-blob-label-old {
+  background: var(--crit-diff-del-bg);
+}
+.crit-blob-label-new {
+  background: var(--crit-diff-add-bg);
+}
+.crit-blob-frame {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 64px;
+  padding: 12px;
+  border: 1px solid var(--crit-border);
+  border-radius: 6px;
+  background-color: var(--crit-editor-bg);
+  background-image:
+    linear-gradient(45deg, var(--crit-editor-bg-hover) 25%, transparent 25%),
+    linear-gradient(-45deg, var(--crit-editor-bg-hover) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, var(--crit-editor-bg-hover) 75%),
+    linear-gradient(-45deg, transparent 75%, var(--crit-editor-bg-hover) 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+}
+.crit-blob-image {
+  max-width: 100%;
+  max-height: 480px;
+}
+.crit-blob-empty {
+  flex: 1;
+  padding: 16px 0;
+  text-align: center;
+  color: var(--crit-editor-fg-muted);
+  font-size: 14px;
+}
 .file-header-name .rename-paths {
   font-family: var(--crit-font-mono, ui-monospace, monospace);
   font-size: 13px;

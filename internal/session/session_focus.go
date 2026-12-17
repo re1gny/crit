@@ -897,7 +897,7 @@ func (s *Session) buildFilesForFocus(f Focus, v vcs.VCS, repoRoot string) ([]*Fi
 	s.mu.RLock()
 	ignorePatterns := s.IgnorePatterns
 	s.mu.RUnlock()
-	changes = filterBinary(config.FilterIgnored(changes, ignorePatterns))
+	changes = config.FilterIgnored(changes, ignorePatterns)
 	var numstats map[string]vcs.NumstatEntry
 	if len(changes) > lazyFileThreshold {
 		// Between-SHA only — never fall back to working-tree numstat, which
@@ -970,7 +970,6 @@ func (s *Session) buildFilesForWorkingTree(v vcs.VCS, repoRoot string) ([]*FileE
 		return nil, "", err
 	}
 	changes = config.FilterIgnored(changes, ignorePatterns)
-	changes = filterBinary(changes)
 	var numstats map[string]vcs.NumstatEntry
 	if len(changes) > lazyFileThreshold && baseRef != "" {
 		var nsErr error
@@ -1375,7 +1374,7 @@ func (s *Session) GetSessionInfoScoped(scope, commit string) SessionInfo {
 		changes, err = s.liveAllChanges(snap.vc, snap.baseRef, snap.repoRoot, snap.ignorePatterns)
 	} else {
 		changes, err = changesForScopeSelection(snap.vc, snap.repoRoot, snap.baseRef, scope, commit)
-		changes = filterBinary(config.FilterIgnored(changes, snap.ignorePatterns))
+		changes = config.FilterIgnored(changes, snap.ignorePatterns)
 	}
 	if err != nil {
 		return info
@@ -1436,6 +1435,9 @@ func (snap *scopedSessionSnapshot) scopedFileInfos(changes []vcs.FileChange, sco
 			Generated:    vcs.IsGenerated(fc.Path, snap.generatedRules),
 		}
 		fi.Lazy, fi.Additions, fi.Deletions, fi.FileHash = counter.count(i, fc)
+		if isBinaryFileType(fi.FileType) {
+			fi.Additions, fi.Deletions = 0, 0
+		}
 		files = append(files, fi)
 	}
 	return files
@@ -1760,6 +1762,9 @@ func liveAllHunks(fc vcs.FileChange, content, baseRef, repoRoot string, ignoreWh
 // When commit is non-empty, returns the diff for that single commit.
 // When ignoreWhitespace is true, whitespace-only changes collapse to context (code diffs only).
 func (s *Session) GetFileDiffSnapshotScoped(path, scope, commit string, ignoreWhitespace bool) (map[string]any, bool) {
+	if isBinaryPath(path) {
+		return map[string]any{"hunks": []vcs.DiffHunk{}}, true
+	}
 	s.mu.RLock()
 	inRange := s.Focus.Kind == FocusRange
 	s.mu.RUnlock()

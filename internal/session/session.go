@@ -824,7 +824,7 @@ func populateLazyFile(fe *FileEntry, fc vcs.FileChange, numstats map[string]vcs.
 		return
 	}
 	fe.ListedHash = fileHash(data)
-	if _, ok := numstats[fc.Path]; !ok && (fc.Status == "untracked" || fc.Status == "added") {
+	if _, ok := numstats[fc.Path]; !ok && (fc.Status == "untracked" || fc.Status == "added") && !isBinaryPath(fc.Path) {
 		fe.LazyAdditions = strings.Count(string(data), "\n")
 		if len(data) > 0 && data[len(data)-1] != '\n' {
 			fe.LazyAdditions++
@@ -950,7 +950,6 @@ func detectVCSChangesAndScopes(vc vcs.VCS, root string, ignorePatterns []string)
 		return "", "", "", nil, nil, fmt.Errorf("detecting changes: %w", err)
 	}
 	changes = config.FilterIgnored(changes, ignorePatterns)
-	changes = filterBinary(changes)
 
 	if len(changes) == 0 {
 		return "", "", "", nil, nil, ErrNoChangedFiles
@@ -1397,21 +1396,10 @@ func dirIgnored(full, root string, ignorePatterns []string) bool {
 	return false
 }
 
-// filterBinary removes files with binary extensions from a change list.
-func filterBinary(changes []vcs.FileChange) []vcs.FileChange {
-	filtered := changes[:0:0]
-	for _, fc := range changes {
-		if !isBinaryExtension(strings.ToLower(filepath.Ext(fc.Path))) {
-			filtered = append(filtered, fc)
-		}
-	}
-	return filtered
-}
-
 // isBinaryExtension returns true for file extensions that are typically binary.
 func isBinaryExtension(ext string) bool {
 	switch ext {
-	case ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".ico", ".webp", ".svg",
+	case ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".ico", ".webp", ".avif", ".svg",
 		".mp3", ".mp4", ".wav", ".avi", ".mov", ".mkv",
 		".zip", ".tar", ".gz", ".bz2", ".xz", ".7z", ".rar",
 		".exe", ".dll", ".so", ".dylib", ".bin",
@@ -1423,13 +1411,38 @@ func isBinaryExtension(ext string) bool {
 	return false
 }
 
-// detectFileType returns the file type a `languages` rule sets for path, or
-// else "markdown" for .md files and "code" for everything else.
+// imageExtensions are the raster formats the review page shows as images.
+var imageExtensions = map[string]bool{
+	".png": true, ".jpg": true, ".jpeg": true, ".gif": true, ".bmp": true,
+	".ico": true, ".webp": true, ".avif": true,
+}
+
+// isBinaryFileType reports whether files of fileType have no reviewable text.
+func isBinaryFileType(fileType string) bool {
+	return fileType == "image" || fileType == "binary"
+}
+
+// isBinaryPath reports whether path names a file with no reviewable text.
+// SVG is text: it keeps a line diff and gets a preview in the browser.
+func isBinaryPath(path string) bool {
+	ext := strings.ToLower(filepath.Ext(path))
+	return imageExtensions[ext] || (ext != ".svg" && isBinaryExtension(ext))
+}
+
+// detectFileType returns "image" or "binary" for files with no reviewable
+// text, else the file type a `languages` rule sets for path, or else
+// "markdown" for .md files and "code" for everything else.
 func detectFileType(languages config.LanguageRules, path string) string {
+	ext := strings.ToLower(filepath.Ext(path))
+	if imageExtensions[ext] {
+		return "image"
+	}
+	if isBinaryPath(path) {
+		return "binary"
+	}
 	if fileType, ok := languages.FileType(path); ok {
 		return fileType
 	}
-	ext := strings.ToLower(filepath.Ext(path))
 	if ext == ".md" || ext == ".markdown" || ext == ".mdown" {
 		return "markdown"
 	}
@@ -2443,7 +2456,8 @@ func (s *Session) LoadShareFilesFromDisk() []ShareFile {
 			})
 			continue
 		}
-		if fi.status == "deleted" {
+		// crit-web has no view for files without text.
+		if fi.status == "deleted" || isBinaryPath(fi.path) {
 			continue
 		}
 		data, err := os.ReadFile(fi.absPath)
@@ -2699,7 +2713,6 @@ func (s *Session) ChangeBaseBranch(branch string) error { //nolint:gocyclo // in
 		return fmt.Errorf("detecting changes: %w", err)
 	}
 	changes = config.FilterIgnored(changes, ignorePatterns)
-	changes = filterBinary(changes)
 	renamedPaths := make([]pathRename, 0)
 	for _, fc := range changes {
 		if fc.OldPath != "" && fc.OldPath != fc.Path {
@@ -3162,12 +3175,16 @@ func (s *Session) GetFileSnapshot(path string) (map[string]any, bool) {
 
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	content := f.Content
+	if isBinaryFileType(f.FileType) {
+		content = "" // served by /api/file/blob
+	}
 	return map[string]any{
 		"path":      f.Path,
 		"status":    f.Status,
 		"file_type": f.FileType,
 		"lang":      s.languages.Lang(f.Path),
-		"content":   f.Content,
+		"content":   content,
 		"file_hash": f.FileHash,
 	}, true
 }
@@ -3208,12 +3225,16 @@ func (s *Session) GetFileSnapshotFromDisk(path string) (map[string]any, bool) {
 	if err != nil {
 		return nil, false
 	}
+	content := string(data)
+	if isBinaryPath(path) {
+		content = ""
+	}
 	return map[string]any{
 		"path":      path,
 		"status":    "modified",
 		"file_type": detectFileType(s.languages, path),
 		"lang":      s.languages.Lang(path),
-		"content":   string(data),
+		"content":   content,
 		"file_hash": fileHash(data),
 	}, true
 }
@@ -3480,7 +3501,7 @@ func (s *Session) GetSessionInfo() SessionInfo {
 			fi.Additions = f.LazyAdditions
 			fi.Deletions = f.LazyDeletions
 			fi.FileHash = f.ListedHash
-		} else {
+		} else if !isBinaryFileType(f.FileType) {
 			// Count additions/deletions from diff hunks
 			for _, h := range f.DiffHunks {
 				for _, l := range h.Lines {

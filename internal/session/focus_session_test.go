@@ -68,9 +68,9 @@ func TestSetFocus_Range_RebuildsFiles(t *testing.T) {
 	}
 }
 
-// Range focus drops binary files and ignore_patterns matches, like the
-// working-tree file list does.
-func TestSetFocus_Range_FiltersBinaryAndIgnored(t *testing.T) {
+// Range focus drops ignore_patterns matches and lists binary files as images
+// with no text, like the working-tree file list does.
+func TestSetFocus_Range_ListsBinaryAsImageAndFiltersIgnored(t *testing.T) {
 	dir := initTestRepo(t)
 	base := gitT(t, dir, "rev-parse", "HEAD")
 	commitAt(t, dir, "doc.md", "# Doc\n", "add doc")
@@ -92,8 +92,12 @@ func TestSetFocus_Range_FiltersBinaryAndIgnored(t *testing.T) {
 	for _, f := range s.Files {
 		paths = append(paths, f.Path)
 	}
-	if len(paths) != 1 || paths[0] != "doc.md" {
-		t.Errorf("expected [doc.md], got %v", paths)
+	if len(paths) != 2 || paths[0] != "doc.md" || paths[1] != "shot.png" {
+		t.Fatalf("expected [doc.md shot.png], got %v", paths)
+	}
+	snap, ok := s.GetFileSnapshot("shot.png")
+	if !ok || snap["file_type"] != "image" || snap["content"] != "" {
+		t.Errorf("shot.png snapshot = %v, want file_type image and no content", snap)
 	}
 }
 

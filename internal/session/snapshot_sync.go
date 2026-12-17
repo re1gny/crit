@@ -28,7 +28,7 @@ func (s *Session) liveAllChanges(v vcs.VCS, baseRef, repoRoot string, ignorePatt
 	if err != nil {
 		return nil, err
 	}
-	changes = filterBinary(config.FilterIgnored(changes, ignorePatterns))
+	changes = config.FilterIgnored(changes, ignorePatterns)
 	s.liveChanges = changes
 	s.liveChangesKey = key
 	s.liveChangesExpiry = time.Now().Add(liveChangesTTL)
