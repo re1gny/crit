@@ -62,6 +62,8 @@ make build-all                                        # Cross-compile to dist/
 ./crit test-plan.md                                   # Review specific file(s)
 ./crit --no-open --port 3000 test-plan.md             # Headless on fixed port
 ```
+
+To install a build as the `crit` command and the Claude Code plugin, follow `.claude/skills/install-build/SKILL.md`.
 </important>
 
 <important if="you need to know what crit subcommands do or are adding/modifying a CLI subcommand">
@@ -452,14 +454,4 @@ Always preserve:
 - Any unresolved review comments or crit feedback
 - The current phase of any multi-phase workflow (review, ship, audit)
 - Which worktree you're working in
-</important>
-
-<important if="you are installing crit from this repo: after changing its code, after merging upstream, or on a new machine">
-
-The `crit` on PATH is a build of this repo (Homebrew's is uninstalled), and Claude Code takes the crit plugin (skills, `crit plan-hook`) from this repo on GitHub, re1gny/crit. Installing updates both:
-
-1. `make build VERSION=<upstream tag>-re1gny`, then `install -m 755 crit ~/.local/bin/crit`.
-2. `git push origin main`, then `claude plugin update crit@crit`.
-
-To take upstream changes, merge `upstream/main` into `main` first. On a new machine, first run `mise install`, `claude plugin marketplace add re1gny/crit` and `claude plugin install crit@crit`, and set `"no_update_check": true` in the global config.
 </important>
