@@ -453,3 +453,17 @@ Always preserve:
 - The current phase of any multi-phase workflow (review, ship, audit)
 - Which worktree you're working in
 </important>
+
+<important if="you are updating this fork from upstream, building crit for local use, or pushing">
+
+This repo is re1gny's fork of tomasz-tomczyk/crit: `origin` is the fork (re1gny/crit), `upstream` is the original (push disabled). The fork-only change is review of images and binary files: `file_type` `image` / `binary` in `detectFileType`, `GET /api/file/blob`, `web/crit-blob-view.js`.
+
+Updating from upstream:
+
+1. On `main`: `git fetch upstream && git merge upstream/main`. In a conflict, take upstream's new code and re-apply the fork-only change on top of it.
+2. Get everything green: `go test ./...`, `npm run test:frontend`, `golangci-lint run ./...` (run Go tools through `mise exec --`).
+3. Build and install: `mise exec -- make build VERSION=<upstream tag>-re1gny`, then `install -m 755 crit ~/.local/bin/crit`. That is the only `crit` on PATH (the Homebrew one is uninstalled), and `no_update_check` is on in the global config.
+4. `git push origin main`, then `claude plugin update crit@crit`: Claude Code installs the crit plugin (skills, `crit plan-hook`) from re1gny/crit on GitHub, so the push is what updates it.
+
+Done when `crit --version` shows the new tag with the merge commit's hash and `git status -sb` shows `main` level with `origin/main`.
+</important>
