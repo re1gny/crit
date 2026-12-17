@@ -57,7 +57,7 @@ All custom JS uses the IIFE + dual-export pattern:
 | `crit-diagram-overlay.js` | `window.crit.diagramOverlay` | Fullscreen pan/zoom view for rendered SVG output |
 | `crit-renderer-mermaid.js` | (registers `mermaid` twice) | Built-in Mermaid renderer: a fence registration for ```` ```mermaid ````, a file registration for `*.mermaid` / `*.mmd` |
 | `crit-renderer-excalidraw.js` | (registers `excalidraw` twice) | Built-in Excalidraw renderer: draws scenes with rough.js, freedraw with perfect-freehand / laser-pointer (`freehand.min.js`), text in Excalidraw's fonts (`web/fonts/excalidraw`), sticky notes and current arrowheads, dark theme per color; also `window.crit.excalidraw.renderScene` for the preview canvas; a fence registration for ```` ```excalidraw ````, a file registration for `*.excalidraw` / `*.excalidraw.json` (click an element to comment on its JSON lines) |
-| `crit-renderer-svg.js` | (registers `svg`) | Built-in SVG renderer: a file registration for `*.svg`, drawn as an `<img>` from a `data:` URL |
+| `crit-renderer-svg.js` | (registers `svg`) | Built-in SVG renderer: a file registration for `*.svg` with `previousSource: true`, Before / After drawn as `<img>` from `data:` URLs through `window.crit.blobView.compare` |
 | `crit-blob-view.js` | `window.crit.blobView` | Before / After view of images and sizes of other binary files, from `/api/file/blob` |
 | `crit-excalidraw-canvas.js` | (preview iframe page) | Canvas page for a lone Excalidraw scene in preview mode (`excalidraw-canvas.html`): Excalidraw-style infinite canvas (pan/zoom, grid, hand tool, islands), per-element anchors for the agent |
 | `crit-code-highlight.js` | `window.crit.codeHighlight` | Shiki highlighting for fenced code (comments, documents) via Pierre's worker pool |

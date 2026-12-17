@@ -95,6 +95,8 @@ images. Embeds draw as their box. A file that is not valid JSON, or has no
 
 - `.svg` files open with a **Preview / Source** toggle. Preview draws the
   file as an image (`<img>` with a `data:` URL), so scripts in it never run.
+  A changed file shows Before / After side by side, scaled to frames of one
+  height, so small icons are readable.
 - Comment on lines in Source, or on the whole file through the gutter.
 
 ## Kinds
@@ -145,6 +147,7 @@ window.crit.renderers.register({
   label: 'Workflow',            // toggle label (default "Rendered")
   paths: ['**/*.arazzo.yaml'],  // path globs
   zoomable: true,
+  previousSource: true,         // optional: ctx.previousSource holds the diff base
   render(source, ctx) { ... },
   anchorFor(element, ctx) { ... } // optional
 });
@@ -170,16 +173,18 @@ Fill `ctx.container`, or return one of:
 | `startLine`, `endLine` | where `source` sits in the file (`0` when it is not part of a file) |
 | `theme` | `'light'` or `'dark'` |
 | `renderer` | the `name` of the renderer being called |
+| `previousSource` | file renderers registered with `previousSource: true`: the file at the diff base (the previous round in files mode), `''` for a new file |
 | `renderAs(name, source)` | render `source` with the fence renderer `name` into the same `container`; returns a Promise of that renderer's result (return it from your `render`). Rejects when no fence renderer has that name. |
 
 Crit calls `render` again with a new container when the theme changes (also
 for diagrams that were scrolled out of view at the time). If `render` throws
 or rejects, Crit shows the source with the error message.
 
-Output is cached by renderer, theme and source. When a document is rebuilt
-(a comment changes, resolved comments are hidden, the file reloads), Crit
-puts a copy of the earlier output in place without calling `render`. So the
-output must depend only on the renderer, the theme and `source`: not on
+Output is cached by renderer, theme and source (and `ctx.previousSource`
+for renderers that ask for it). When a document is rebuilt (a comment
+changes, resolved comments are hidden, the file reloads), Crit puts a copy
+of the earlier output in place without calling `render`. So the output must
+depend only on the renderer, the theme, `source` and `ctx.previousSource`: not on
 `ctx.path`, `ctx.startLine` / `ctx.endLine` or anything else in the page.
 The copy has no event listeners, so do not attach any to the output; a theme
 change clears the cache. A copy whose element ids are already in the page
@@ -252,6 +257,7 @@ these files vendored into crit-web:
 - `web/crit-renderer-mermaid.js`
 - `web/crit-renderer-excalidraw.js`
 - `web/crit-renderer-svg.js`
+- `web/crit-blob-view.js` (the SVG renderer's Before / After)
 - `web/crit-diagram-overlay.js`
 - `web/crit-glob-match.js`
 - `web/mermaid.min.js`

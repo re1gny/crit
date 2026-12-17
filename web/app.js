@@ -993,9 +993,23 @@
       }
     }
     const fileRenderer = fileRendererFor(f);
+    if (fileRenderer && fileRenderer.previousSource && session.mode === 'git' &&
+        f.status !== 'added' && f.status !== 'untracked') {
+      f.previousContent = await fetchBaseText(f.path, scope, signal);
+    }
     if (fileRenderer) f.lineBlocks = renderedFileBlocks(f, fileRenderer);
 
     return f;
+  }
+
+  // The diff base of a file as text, for renderers that compare it with the
+  // current version; '' when there is none. /api/file/diff sends it only for
+  // markdown.
+  function fetchBaseText(path, scope, signal) {
+    const url = window.crit.blobView.blobURL(path, 'old', { scope: scope, commit: diffCommit });
+    return fetch(url, { signal: signal })
+      .then(function(r) { return r.ok ? r.text() : ''; })
+      .catch(function() { return ''; });
   }
 
   // Pluggable file renderer (issue #989) claiming this code file, or null.
@@ -1015,7 +1029,9 @@
     if (!lines) return [];
     return [{
       startLine: 1, endLine: lines, isEmpty: false, cssClass: 'render-block',
-      html: window.crit.renderers.targetHTML(renderer.name, 'file', content, { startLine: 1, endLine: lines }),
+      html: window.crit.renderers.targetHTML(renderer.name, 'file', content, {
+        startLine: 1, endLine: lines, previousSource: renderer.previousSource ? file.previousContent : '',
+      }),
     }];
   }
 

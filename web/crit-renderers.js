@@ -59,8 +59,9 @@
   var CACHE_MAX = 50;
   var outputCache = new Map();
 
-  function cacheKey(renderer, source) {
-    return renderer.kind + '\u0000' + renderer.name + '\u0000' + themeKey() + '\u0000' + source;
+  function cacheKey(renderer, ctx) {
+    return renderer.kind + '\u0000' + renderer.name + '\u0000' + themeKey() + '\u0000' + ctx.source +
+      (renderer.previousSource ? '\u0000' + ctx.previousSource : '');
   }
 
   function cacheGet(key) {
@@ -90,6 +91,7 @@
       render: def.render,
       anchorFor: def.kind === 'file' && typeof def.anchorFor === 'function' ? def.anchorFor : null,
       zoomable: !!def.zoomable,
+      previousSource: def.kind === 'file' && !!def.previousSource,
     };
     unregister(entry.kind, entry.name);
     registry.push(entry);
@@ -156,6 +158,7 @@
     var o = opts || {};
     var attrs = ' data-crit-renderer="' + escapeHtml(rendererName) + '" data-crit-kind="' + kind + '"';
     if (o.startLine) attrs += ' data-source-start="' + o.startLine + '" data-source-end="' + (o.endLine || o.startLine) + '"';
+    if (o.previousSource) attrs += ' data-previous-source="' + escapeHtml(o.previousSource) + '"';
     var lang = o.lang ? ' class="language-' + escapeHtml(o.lang) + '"' : '';
     return '<div class="crit-render"' + attrs + '><pre class="crit-render-source"><code' + lang + '>' +
       escapeHtml(source) + '</code></pre></div>';
@@ -190,6 +193,7 @@
       theme: currentTheme(),
       renderer: renderer.name,
     };
+    if (renderer.previousSource) ctx.previousSource = target.getAttribute('data-previous-source') || '';
     ctx.renderAs = function (name, source) { return renderAs(name, source, ctx); };
     return ctx;
   }
@@ -309,7 +313,7 @@
     var output = document.createElement('div');
     output.className = 'crit-render-output';
     var ctx = targetContext(target, renderer, output);
-    var key = cacheKey(renderer, ctx.source);
+    var key = cacheKey(renderer, ctx);
     var prev = target.querySelector(':scope > .crit-render-output');
     var cached = cacheGet(key);
     if (cached && !idsInUse(cached, prev)) {

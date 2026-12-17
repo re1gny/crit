@@ -115,6 +115,12 @@ test('targetHTML escapes the source and records its lines', () => {
   assert.doesNotMatch(r.targetHTML('x', 'fence', 'a'), /data-source-start/);
 });
 
+test('targetHTML records a previous version only when given', () => {
+  const r = freshRegistry();
+  assert.match(r.targetHTML('svg', 'file', '<svg/>', { previousSource: '<svg a="1"/>' }), /data-previous-source="&lt;svg a=&quot;1&quot;\/&gt;"/);
+  assert.doesNotMatch(r.targetHTML('svg', 'file', '<svg/>', { previousSource: '' }), /data-previous-source/);
+});
+
 test('lineCount ignores one trailing newline', () => {
   const r = freshRegistry();
   assert.equal(r.lineCount(''), 0);
@@ -604,5 +610,29 @@ test('renderAll: a cached output whose ids are already in the page renders afres
     b.target.attrs['data-crit-theme'] = 'stale';
     await r.renderAll(b.root);
     assert.equal(calls.length, 2, 'cache hit when replacing the only copy');
+  });
+});
+
+test('renderAll: a previousSource renderer gets the previous version, and output is cached per version', async () => {
+  const r = freshRegistry();
+  const seen = [];
+  r.register({
+    kind: 'file', name: 'cmp', paths: ['*.cmp'], previousSource: true,
+    render(source, ctx) { seen.push(ctx.previousSource); return source + ' vs ' + ctx.previousSource; },
+  });
+  await withFakeDom(async () => {
+    const target = (previous) => {
+      const t = stubTarget('new');
+      t.target.setAttribute('data-crit-renderer', 'cmp');
+      t.target.setAttribute('data-crit-kind', 'file');
+      if (previous) t.target.setAttribute('data-previous-source', previous);
+      return t;
+    };
+    for (const previous of ['old', 'older', 'old', '']) {
+      const t = target(previous);
+      await r.renderAll(t.root);
+      assert.equal(t.target.querySelector(':scope > .crit-render-output').innerHTML, 'new vs ' + previous);
+    }
+    assert.deepEqual(seen, ['old', 'older', '']);
   });
 });
