@@ -2155,8 +2155,9 @@
     return file.fileType === 'markdown' && (file.viewMode === 'document' || file.viewMode === 'rendered-diff');
   }
 
-  // A file with nothing to render gets Crit's placeholder text instead of an
-  // empty diff (same messages as the classic body).
+  // A file with no lines to render gets Crit's placeholder instead of an empty
+  // diff: an image or binary file its Before / After view (the text only marks
+  // it), other files the classic body's messages.
   function pierrePlaceholderText(file) {
     if (file.lazy) return null;
     if (file.orphaned) return 'This file is no longer part of the review.';
@@ -2186,7 +2187,7 @@
     const hideResolved = isHideResolved();
     if (pierrePlaceholderText(file)) {
       // No lines to anchor to: file-level threads, every line comment as
-      // outdated, then the placeholder.
+      // outdated, the file comment form, then the placeholder.
       const lineComments = (file.comments || []).filter(function(c) {
         return c.scope !== 'file' && !(hideResolved && c.resolved);
       });
@@ -2264,14 +2265,30 @@
     return el;
   }
 
+  // The placeholder is rebuilt on every comment change; a new view would
+  // fetch and decode the images again and change the row's height meanwhile.
+  const blobViews = new Map();
+
+  function blobViewFor(file) {
+    const query = {
+      scope: currentFileDataScope(),
+      commit: diffCommit,
+      v: [file.fileHash, session.base_ref, session.review_round].join(':'),
+    };
+    const key = JSON.stringify([file.fileType, file.status, query]);
+    const cached = blobViews.get(file.path);
+    if (cached && cached.key === key) return cached.element;
+    const options = { image: file.fileType === 'image', sides: BLOB_SIDES_BY_STATUS[file.status], query: query };
+    const element = window.crit.blobView.build(file.path, options).element;
+    blobViews.set(file.path, { key: key, element: element });
+    return element;
+  }
+
   function buildPierrePlaceholder(filePath) {
     const file = getFileByPath(filePath);
     const text = file && pierrePlaceholderText(file);
     if (!text) return null;
-    if (BLOB_FILE_TYPES[file.fileType] && !file.orphaned) {
-      const version = [file.fileHash, session.base_ref, session.review_round].join(':');
-      return window.crit.blobView.build(file.path, file.fileType === 'image', version, BLOB_SIDES_BY_STATUS[file.status]).element;
-    }
+    if (BLOB_FILE_TYPES[file.fileType] && !file.orphaned) return blobViewFor(file);
     const el = document.createElement('div');
     el.className = 'diff-deleted-placeholder' + (file.orphaned ? ' orphaned-placeholder' : '') +
       (file.status === 'renamed' ? ' rename-placeholder' : '');

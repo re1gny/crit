@@ -32,8 +32,12 @@ func (s *Session) captureRoundSnapshot(round int) {
 			// Idempotent: do not overwrite an existing capture for this round.
 			continue
 		}
+		content := f.Content
+		if isBinaryFileType(f.FileType) {
+			content = "" // no lines to show or diff between rounds
+		}
 		byRound[round] = RoundSnapshot{
-			Content:    f.Content,
+			Content:    content,
 			Status:     f.Status,
 			Position:   i,
 			CapturedAt: now,

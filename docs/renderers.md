@@ -1,8 +1,8 @@
 # Renderers
 
 A renderer turns source text into a visual view that you can still comment on
-line by line. Renderers ship with Crit: today there are two, Mermaid and
-Excalidraw, and new ones (for example Arazzo workflows) are added to Crit's
+line by line. Renderers ship with Crit: today there are three, Mermaid,
+Excalidraw and SVG, and new ones (for example Arazzo workflows) are added to Crit's
 codebase the same way. Crit does not load renderer scripts from outside its
 embedded assets.
 
@@ -90,6 +90,12 @@ and elbow, with every arrowhead, including the ER cardinality markers), text,
 sticky notes (paper, shadow and creation date), frames, freedraw and embedded
 images. Embeds draw as their box. A file that is not valid JSON, or has no
 `elements` array, shows its source and the error.
+
+## Built-in: SVG
+
+- `.svg` files open with a **Preview / Source** toggle. Preview draws the
+  file as an image (`<img>` with a `data:` URL), so scripts in it never run.
+- Comment on lines in Source, or on the whole file through the gutter.
 
 ## Kinds
 
@@ -245,6 +251,7 @@ these files vendored into crit-web:
 - `web/crit-renderers.js`
 - `web/crit-renderer-mermaid.js`
 - `web/crit-renderer-excalidraw.js`
+- `web/crit-renderer-svg.js`
 - `web/crit-diagram-overlay.js`
 - `web/crit-glob-match.js`
 - `web/mermaid.min.js`

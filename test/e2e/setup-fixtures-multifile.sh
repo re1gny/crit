@@ -310,6 +310,14 @@ cat > flow.excalidraw << 'EXCALIDRAWFILE'
   "files": {}
 }
 EXCALIDRAWFILE
+# A 1×1 PNG: shown as an image, not as text.
+printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==' | base64 -d > dot.png
+# SVG (.svg): drawn by the built-in SVG renderer with a Preview / Source toggle.
+cat > icon.svg << 'SVGFILE'
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <circle cx="12" cy="12" r="10" fill="#4a90d9"/>
+</svg>
+SVGFILE
 
 # `languages` config: a Quarto file reviewed as a markdown document, and a
 # .conf file (Pierre detects nginx) highlighted as YAML. HOME is this
@@ -343,4 +351,4 @@ e2e_export_fake_home "$DIR"
 
 # Run crit in file mode with explicit files AND a directory
 # --share-url enables the Share button so E2E tests can exercise the share payload
-e2e_serve "$CRIT_BIN" _serve --no-open --port "$PORT" --share-url "http://localhost:19999" plan.md main.go handler.ex flow.mmd seq.mmd main.py.tmpl greeting.gts report.qmd app.conf flow.excalidraw lib/
+e2e_serve "$CRIT_BIN" _serve --no-open --port "$PORT" --share-url "http://localhost:19999" plan.md main.go handler.ex flow.mmd seq.mmd main.py.tmpl greeting.gts report.qmd app.conf flow.excalidraw icon.svg dot.png lib/

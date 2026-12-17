@@ -1,13 +1,15 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const fs = require('node:fs');
 
 const { blobURL, formatBytes } = require(path.join(__dirname, '..', 'crit-blob-view.js'));
 
-test('blobURL encodes the path and adds the version only when given', () => {
-  assert.equal(blobURL('img/a b.png', 'old', ''), '/api/file/blob?path=img%2Fa%20b.png&side=old');
-  assert.equal(blobURL('logo.png', 'new', 'sha:1'), '/api/file/blob?path=logo.png&side=new&v=sha%3A1');
+test('blobURL encodes the path and adds only the query values that are set', () => {
+  assert.equal(blobURL('img/a b.png', 'old'), '/api/file/blob?path=img%2Fa%20b.png&side=old');
+  assert.equal(
+    blobURL('logo.png', 'new', { scope: 'staged', commit: '', v: 'sha:1' }),
+    '/api/file/blob?path=logo.png&side=new&scope=staged&v=sha%3A1',
+  );
 });
 
 for (const { bytes, expected } of [
@@ -20,10 +22,3 @@ for (const { bytes, expected } of [
     assert.equal(formatBytes(bytes), expected);
   });
 }
-
-test('index.html loads crit-blob-view.js after crit-renderers.js and before app.js', () => {
-  const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
-  const at = (name) => html.indexOf("src = '" + name + "'");
-  assert.ok(at('crit-blob-view.js') > at('crit-renderers.js'), 'registers its SVG renderer with crit-renderers.js');
-  assert.ok(at('crit-blob-view.js') < at('app.js'), 'app.js uses window.crit.blobView');
-});

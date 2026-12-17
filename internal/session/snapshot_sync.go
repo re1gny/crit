@@ -184,7 +184,7 @@ func readSyncUpdate(c syncCandidate, baseRef, repoRoot string, vc vcs.VCS) (sync
 	}
 	u := syncUpdate{syncCandidate: c, content: string(data), hash: hash}
 	if c.status == "untracked" || c.status == "added" {
-		u.hunks, u.hunksOK = vcs.FileDiffUnifiedNewFile(u.content), true
+		u.hunks, u.hunksOK = newFileHunks(c.f.Path, u.content), true
 	} else if h, err := diffHunksForFile(c.f.Path, c.oldPath, c.status, baseRef, repoRoot, false, vc); err == nil {
 		u.hunks, u.hunksOK = h, true
 	}

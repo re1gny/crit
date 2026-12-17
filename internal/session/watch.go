@@ -52,7 +52,7 @@ func (s *Session) RefreshDiffs() {
 	var diffPaths []string
 	for _, snap := range snapshots {
 		if snap.status == "added" || snap.status == "untracked" {
-			hunksByPath[snap.path] = vcs.FileDiffUnifiedNewFile(snap.content)
+			hunksByPath[snap.path] = newFileHunks(snap.path, snap.content)
 		} else {
 			diffPaths = append(diffPaths, snap.path)
 		}

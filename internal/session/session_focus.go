@@ -939,7 +939,7 @@ func (s *Session) buildFilesForFocus(f Focus, v vcs.VCS, repoRoot string) ([]*Fi
 			hunks, _ := v.FileDiffBetweenSHAs(fc.Path, fc.OldPath, f.DiffBaseSHA(), f.HeadSHA, repoRoot, false)
 			fe.DiffHunks = hunks
 		} else {
-			fe.DiffHunks = vcs.FileDiffUnifiedNewFile(fe.Content)
+			fe.DiffHunks = newFileHunks(fe.Path, fe.Content)
 		}
 		out = append(out, fe)
 	}
@@ -1274,7 +1274,7 @@ func scopedHunks(fc vcs.FileChange, scope, commit, baseRef, repoRoot string, v v
 	if showWholeFile {
 		absPath := filepath.Join(repoRoot, fc.Path)
 		if data, err := os.ReadFile(absPath); err == nil {
-			return vcs.FileDiffUnifiedNewFile(string(data))
+			return newFileHunks(fc.Path, string(data))
 		}
 		return nil
 	}
@@ -1435,9 +1435,6 @@ func (snap *scopedSessionSnapshot) scopedFileInfos(changes []vcs.FileChange, sco
 			Generated:    vcs.IsGenerated(fc.Path, snap.generatedRules),
 		}
 		fi.Lazy, fi.Additions, fi.Deletions, fi.FileHash = counter.count(i, fc)
-		if isBinaryFileType(fi.FileType) {
-			fi.Additions, fi.Deletions = 0, 0
-		}
 		files = append(files, fi)
 	}
 	return files
@@ -1626,10 +1623,10 @@ func computeScopedDiffHunks(path, scope, commit, status, oldPath, content, baseR
 	// commit must show that commit's version, not HEAD's.
 	if commit == "" {
 		if status == "untracked" && (scope == "unstaged" || scope == "all" || scope == "") {
-			return vcs.FileDiffUnifiedNewFile(content)
+			return newFileHunks(path, content)
 		}
 		if status == "added" && addedFileRendersWhole(scope) {
-			return vcs.FileDiffUnifiedNewFile(content)
+			return newFileHunks(path, content)
 		}
 	}
 	return scopedHunks(vcs.FileChange{Path: path, OldPath: oldPath, Status: status}, scope, commit, baseRef, repoRoot, v, ignoreWhitespace)
@@ -1748,7 +1745,7 @@ func liveAllHunks(fc vcs.FileChange, content, baseRef, repoRoot string, ignoreWh
 		return nil
 	}
 	if fc.Status == "untracked" || fc.Status == "added" {
-		return vcs.FileDiffUnifiedNewFile(content)
+		return newFileHunks(fc.Path, content)
 	}
 	hunks, err := diffHunksForFile(fc.Path, fc.OldPath, fc.Status, baseRef, repoRoot, ignoreWhitespace, vc)
 	if err != nil {
@@ -1762,9 +1759,15 @@ func liveAllHunks(fc vcs.FileChange, content, baseRef, repoRoot string, ignoreWh
 // When commit is non-empty, returns the diff for that single commit.
 // When ignoreWhitespace is true, whitespace-only changes collapse to context (code diffs only).
 func (s *Session) GetFileDiffSnapshotScoped(path, scope, commit string, ignoreWhitespace bool) (map[string]any, bool) {
-	if isBinaryPath(path) {
-		return map[string]any{"hunks": []vcs.DiffHunk{}}, true
+	snapshot, ok := s.fileDiffSnapshotScoped(path, scope, commit, ignoreWhitespace)
+	if ok && isBinaryPath(path) {
+		// The page reads these through /api/file/blob; as text they are raw bytes.
+		snapshot = map[string]any{"hunks": []vcs.DiffHunk{}}
 	}
+	return snapshot, ok
+}
+
+func (s *Session) fileDiffSnapshotScoped(path, scope, commit string, ignoreWhitespace bool) (map[string]any, bool) {
 	s.mu.RLock()
 	inRange := s.Focus.Kind == FocusRange
 	s.mu.RUnlock()

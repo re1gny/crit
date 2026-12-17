@@ -9,6 +9,7 @@ import { addComment, clearAllComments, loadPage, revealFile, fileHeader, diffLin
 const MMD = 'flow.mmd';
 const SEQ = 'seq.mmd';
 const EXCALIDRAW = 'flow.excalidraw';
+const SVG = 'icon.svg';
 
 async function commentsOn(request: APIRequestContext, filePath: string) {
   const res = await request.get(`/api/file/comments?path=${encodeURIComponent(filePath)}`);
@@ -192,6 +193,27 @@ test.describe('Pluggable renderers — Excalidraw files', () => {
     const stroke = item.locator('.crit-render-output g[data-excalidraw-index="5"] path[fill="#e03131"]');
     await expect(stroke).toHaveCount(1);
     await expect(stroke).toHaveAttribute('d', /^M [-\d.]+,[-\d.]+ Q .* Z$/);
+  });
+});
+
+test.describe('Pluggable renderers — SVG files', () => {
+  test.beforeEach(async ({ page, request }) => {
+    await clearAllComments(request);
+    await loadPage(page);
+  });
+
+  test('a .svg file opens as an image with a Preview / Source toggle', async ({ page }) => {
+    const item = await revealFile(page, SVG);
+    const target = item.locator('.crit-render[data-crit-renderer="svg"][data-crit-kind="file"]');
+    await expect(target).toHaveAttribute('data-crit-state', 'rendered');
+    const img = target.locator('.crit-render-output img');
+    await expect(img).toBeVisible();
+    expect(await img.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBe(24);
+
+    const toggle = fileHeader(page, SVG).locator('.file-header-toggle');
+    await expect(toggle.locator('.toggle-btn')).toHaveText(['Preview', 'Source']);
+    await toggle.locator('[data-mode="document"]').click();
+    await expect(diffLine(item, 1)).toContainText('<svg');
   });
 });
 

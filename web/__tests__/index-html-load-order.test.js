@@ -73,6 +73,14 @@ test('index.html non-live branch loads the Pierre bundle as a module and exposes
   }
 });
 
+test('index.html non-live branch loads the SVG renderer and the blob view between crit-renderers.js and app.js', () => {
+  const elseBlock = getElseBlock();
+  const at = (name) => elseBlock.indexOf("'" + name + "'");
+  for (const name of ['crit-renderer-svg.js', 'crit-blob-view.js']) {
+    assert.ok(at(name) > at('crit-renderers.js') && at(name) < at('app.js'), name + ' must load after crit-renderers.js and before app.js');
+  }
+});
+
 test('review and theme preview apply saved palettes synchronously before first paint', () => {
   for (const filename of ['index.html', 'themes.html']) {
     const source = fs.readFileSync(path.join(__dirname, '..', filename), 'utf8');

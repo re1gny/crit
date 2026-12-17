@@ -87,3 +87,21 @@ func TestHandleFile_ImageHasNoContent(t *testing.T) {
 		t.Errorf("content = %q, file_type = %q; want empty content and image", resp["content"], resp["file_type"])
 	}
 }
+
+func TestHandleFileDiff_ImageHasNoText(t *testing.T) {
+	s := newBlobTestServer(t)
+	w := httptest.NewRecorder()
+	s.ServeHTTP(w, httptest.NewRequest("GET", "/api/file/diff?path=logo.png", nil))
+	if w.Code != 200 {
+		t.Fatalf("status = %d", w.Code)
+	}
+	if got := w.Body.String(); got != "{\"hunks\":[]}\n" {
+		t.Errorf("body = %s, want only empty hunks", got)
+	}
+
+	w = httptest.NewRecorder()
+	s.ServeHTTP(w, httptest.NewRequest("GET", "/api/file/diff?path=missing.png", nil))
+	if w.Code != 404 {
+		t.Errorf("missing.png status = %d, want 404", w.Code)
+	}
+}

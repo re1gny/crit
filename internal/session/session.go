@@ -387,7 +387,7 @@ func (fe *FileEntry) ensureLoaded(s *Session, repoRoot, baseRef string, v vcs.VC
 			hash = fileHash(data)
 
 			if fe.Status == "added" || fe.Status == "untracked" {
-				hunks = vcs.FileDiffUnifiedNewFile(content)
+				hunks = newFileHunks(fe.Path, content)
 			} else {
 				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 				defer cancel()
@@ -432,7 +432,7 @@ func (fe *FileEntry) ensureLoadedAtRange(s *Session, focus Focus, repoRoot strin
 		var hunks []vcs.DiffHunk
 		switch {
 		case fe.Status == "added" || fe.Status == "untracked":
-			hunks = vcs.FileDiffUnifiedNewFile(content)
+			hunks = newFileHunks(fe.Path, content)
 		case v == nil:
 			fe.loadErr = fmt.Errorf("range lazy load requires VCS for %s", fe.Path)
 			return
@@ -849,7 +849,7 @@ func populateEagerFile(fe *FileEntry, fc vcs.FileChange, baseRef, root string, v
 
 	if fc.Status != "deleted" {
 		if fc.Status == "added" || fc.Status == "untracked" {
-			fe.DiffHunks = vcs.FileDiffUnifiedNewFile(fe.Content)
+			fe.DiffHunks = newFileHunks(fe.Path, fe.Content)
 		} else {
 			populateEagerFileDiff(fe, fc, baseRef, root, vc, diffs)
 		}
@@ -1399,7 +1399,7 @@ func dirIgnored(full, root string, ignorePatterns []string) bool {
 // isBinaryExtension returns true for file extensions that are typically binary.
 func isBinaryExtension(ext string) bool {
 	switch ext {
-	case ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".ico", ".webp", ".avif", ".svg",
+	case ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".ico", ".webp", ".avif",
 		".mp3", ".mp4", ".wav", ".avi", ".mov", ".mkv",
 		".zip", ".tar", ".gz", ".bz2", ".xz", ".7z", ".rar",
 		".exe", ".dll", ".so", ".dylib", ".bin",
@@ -1423,10 +1423,18 @@ func isBinaryFileType(fileType string) bool {
 }
 
 // isBinaryPath reports whether path names a file with no reviewable text.
-// SVG is text: it keeps a line diff and gets a preview in the browser.
 func isBinaryPath(path string) bool {
-	ext := strings.ToLower(filepath.Ext(path))
-	return imageExtensions[ext] || (ext != ".svg" && isBinaryExtension(ext))
+	return isBinaryExtension(strings.ToLower(filepath.Ext(path)))
+}
+
+// newFileHunks returns the all-added hunks of a new file. A file with no
+// reviewable text gets none, so its bytes never reach the page, the counts or
+// a story prep as lines.
+func newFileHunks(path, content string) []vcs.DiffHunk {
+	if isBinaryPath(path) {
+		return nil
+	}
+	return vcs.FileDiffUnifiedNewFile(content)
 }
 
 // detectFileType returns "image" or "binary" for files with no reviewable
@@ -2301,7 +2309,7 @@ func (s *Session) EnsureFileEntry(path string) bool {
 
 	// Generate diff hunks
 	if status == "added" || status == "untracked" {
-		fe.DiffHunks = vcs.FileDiffUnifiedNewFile(fe.Content)
+		fe.DiffHunks = newFileHunks(path, fe.Content)
 	} else if status != "deleted" && v != nil {
 		if hunks, err := v.FileDiffUnified(path, baseRef, repoRoot, false); err == nil {
 			fe.DiffHunks = hunks
@@ -2744,7 +2752,7 @@ func (s *Session) ChangeBaseBranch(branch string) error { //nolint:gocyclo // in
 				fe.DiffHunks = hunks
 			}
 		} else {
-			fe.DiffHunks = vcs.FileDiffUnifiedNewFile(fe.Content)
+			fe.DiffHunks = newFileHunks(fe.Path, fe.Content)
 		}
 		newFiles = append(newFiles, fe)
 	}
@@ -3501,7 +3509,7 @@ func (s *Session) GetSessionInfo() SessionInfo {
 			fi.Additions = f.LazyAdditions
 			fi.Deletions = f.LazyDeletions
 			fi.FileHash = f.ListedHash
-		} else if !isBinaryFileType(f.FileType) {
+		} else {
 			// Count additions/deletions from diff hunks
 			for _, h := range f.DiffHunks {
 				for _, l := range h.Lines {
