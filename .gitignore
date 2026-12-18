@@ -20,3 +20,4 @@ test-results/
 .agents
 .mcp.json
 .design-exploration/
+.delivery/
