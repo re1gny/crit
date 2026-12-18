@@ -23,6 +23,14 @@
   var HYDRATE_CONCURRENCY = 4;
   var nextViewId = 0;
 
+  // The file as its diff describes it. In the Since viewed view the old side
+  // is an earlier version of the same file, so whatever happened to the file
+  // since the diff base (added, renamed) does not apply.
+  function diffSource(file) {
+    if (file.viewMode !== 'since-viewed') return file;
+    return Object.assign({}, file, { status: 'modified', oldPath: '', old_path: '' });
+  }
+
   function createPierreView(opts) {
     var P = opts.pierre;
     var root = opts.root;
@@ -85,6 +93,7 @@
 
     function fileDiffFor(file) {
       var hunks = opts.prepareHunks ? opts.prepareHunks(file) : (file.diffHunks || []);
+      file = diffSource(file);
       var inputs = ['diff', file.path, file.oldPath || file.old_path || '', file.status,
         file.content || '', JSON.stringify(hunks)];
       return memoParsed(file.path, inputs, function(k) { return adapter.buildFileDiff(P, file, hunks, k); });
@@ -541,7 +550,7 @@
     };
   }
 
-  var api = { createPierreView: createPierreView };
+  var api = { createPierreView: createPierreView, diffSource: diffSource };
 
   if (typeof window !== 'undefined') {
     window.crit = window.crit || {};

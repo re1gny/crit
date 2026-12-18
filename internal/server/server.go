@@ -1908,6 +1908,11 @@ func (s *Server) handleFileDiff(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if since := r.URL.Query().Get("since"); since != "" {
+		serveSinceViewedDiff(w, s.session.Load(), path, since)
+		return
+	}
+
 	if served := serveFileDiffAtRound(w, r, s.session.Load(), path); served {
 		return
 	}

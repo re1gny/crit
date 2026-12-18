@@ -269,7 +269,9 @@ File-scoped (require `?path=X`):
 
 - `GET  /api/file?path=X` — file content + metadata
 - `GET  /api/file/diff?path=X` — diff hunks (git diff for code; inter-round diff for markdown)
+- `GET  /api/file/diff?path=X&since=viewed` — `{hunks, file_hash}` from the text saved when the file was ticked Viewed to its current text; 404 when no text is saved, 400 for any other `since`
 - `GET|HEAD /api/file/blob?path=X&side=old|new[&scope=S][&commit=C]` — one side of an image or binary file's diff as raw bytes (`web/crit-blob-view.js`); `/api/file` and `/api/file/diff` send no text for `file_type` `image` / `binary`
+- `GET|PUT /api/viewed` — viewed marks of the current focus; a tick may carry the file's text (`content`, 10MB body limit), which is saved as `<state>/reviews/<key>/viewed/<sha256>` when it matches `file_hash` and is at most 2MB, except for a file with uncommitted edits ticked in git's Branch `scope`, whose diff leaves them out
 - `GET|POST /api/file/comments?path=X` — list/add comments (10MB body limit on POST); a line comment with a stale `file_hash` returns 409
 - `PUT|DELETE /api/comment/{id}?path=X` — update or delete (10MB body limit on PUT)
 - `POST|PUT|DELETE /api/comment/{id}/replies[/{rid}]?path=X` — reply CRUD

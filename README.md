@@ -161,6 +161,8 @@ crit cleanup                      # delete stale review files
 
 After your agent edits the file, Crit shows a split or unified diff of what changed - toggle it in the header.
 
+A file you marked as viewed that then changes opens on only the changes made since you viewed it. Switch between **Since viewed** and **Full diff** (**Branch diff** in the Branch scope) in the file's header.
+
 #### Split view
 
 ![Round-to-round diff - split view](docs/images/diff-split.png)

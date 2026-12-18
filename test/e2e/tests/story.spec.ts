@@ -2,11 +2,12 @@ import { test, expect, type Page, type APIRequestContext, type Locator } from '@
 import { execSync, execFileSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
+import { createHash } from 'crypto';
 import * as path from 'path';
 import {
   clearAllComments, loadPage, fileHeader, goSection, addComment, diffLine, diffLineNumber, hoverLine, revealFile,
   submitFileLevelComment, expectPaintedQuote, selectInLineAndPressC, readFixtureState, roundComplete, addFileComment,
-  recordClassAdditions, expectClassAddedTo, quotePoint, recordQuoteFlashes, quoteFlashes,
+  recordClassAdditions, expectClassAddedTo, quotePoint, recordQuoteFlashes, quoteFlashes, rowStates,
 } from './helpers';
 
 // Story mode fixtures live on top of the shared git-mode fixture repo (server.go,
@@ -406,6 +407,52 @@ test.describe('Story mode', () => {
     const [formBox, groupBox] = [await form.boundingBox(), await group.boundingBox()];
     expect(groupBox!.width).toBeGreaterThan(1200);
     expect(formBox!.width).toBeLessThanOrEqual(1040);
+  });
+
+  test('a file that changed after it was viewed keeps its comment tints and quotes in a chapter', async ({ page, request }) => {
+    await postStory(request);
+    // An older viewed version that differs on line 31, outside the chapter.
+    const current = (await (await request.get('/api/file?path=routes.go')).json()).content as string;
+    const viewedText = current.split('\n').map((line, i) => i === 30 ? '\t// viewed version' : line).join('\n');
+    const put = await request.put('/api/viewed', {
+      data: { files: [{
+        path: 'routes.go', viewed: true, content: viewedText,
+        file_hash: 'sha256:' + createHash('sha256').update(viewedText).digest('hex'),
+      }] },
+    });
+    expect(put.status()).toBe(204);
+    // Line 3 of the base is the import that line 4 replaces.
+    for (const data of [
+      { start_line: 3, end_line: 3, side: 'old', quote: 'net/http', body: 'On the removed import' },
+      { start_line: 4, end_line: 4, body: 'On an added import' },
+    ]) {
+      const added = await request.post('/api/file/comments?path=routes.go', { data });
+      await expect(added).toBeOK();
+    }
+
+    await loadPage(page);
+    await page.locator('#diffModeToggle .toggle-btn[data-mode="unified"]').click();
+    const tinted = async (item: Locator) => (await rowStates(item, 'unified')).filter(r => r.tinted).map(r => `${r.line}:${r.type}`);
+    const expectChapter = async () => {
+      await tocItem(page, 'ch1').scrollIntoViewIfNeeded();
+      await tocItem(page, 'ch1').click();
+      const group = storyView(page, 'ch1').locator('.crit-story-file-group[data-story-file="routes.go"]');
+      await expect(group.locator('.comment-card')).toHaveCount(2);
+      await expect.poll(() => tinted(group)).toEqual(['3:change-deletion', '4:change-addition']);
+      await expectPaintedQuote(page);
+    };
+    await expectChapter();
+
+    // The list shows the same file on its new edits, where neither line is.
+    await page.locator('#storyViewToggle .toggle-btn[data-story-view="diff"]').click();
+    const item = await revealFile(page, 'routes.go');
+    await expect(fileHeader(page, 'routes.go').getByRole('button', { name: 'Since viewed' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(item.locator('.outdated-diff-comments .comment-card')).toHaveCount(2);
+    await expect.poll(() => tinted(item)).toEqual([]);
+
+    await page.locator('#storyViewToggle .toggle-btn[data-story-view="story"]').click();
+    await railRow(page, 'overview').click();
+    await expectChapter();
   });
 
   test('adding a comment on a diff line inside a chapter surfaces it in the comments panel and nav returns to the owning chapter', async ({ page, request }) => {

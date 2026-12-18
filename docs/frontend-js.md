@@ -28,6 +28,7 @@ There is no second diff engine and no highlight.js.
 | File | Role |
 | --- | --- |
 | `web/crit-pierre-view.js` | `createPierreView(opts)`: the CodeView wrapper. Items, lazy hydration, annotation element cache, type switches, scroll/selection helpers. Pierre is injected (`opts.pierre`), so it unit-tests against a fake. |
+| `web/crit-since-viewed.js` | Pure decisions for the Since viewed view: the text a tick saves, which files qualify, the next view mode. `app.js` (`loadSinceViewed`) fetches the hunks before the files paint. |
 | `web/crit-pierre-adapter.js` | Pure mapping: Crit hunks → git patch → `FileDiffMetadata`, old-file reconstruction, comments/forms → annotations, keyboard rows, shared display settings, themes, language overrides. |
 | `web/crit-pierre-dom.js` | Shadow-root decorations, source-line and selection mapping, quote highlights and accessibility labels. |
 | `web/crit-pierre-runtime.js` | Lazy file loading, request invalidation and worker-pool lifecycle. |
@@ -67,6 +68,7 @@ engine. No generated dependency source is rewritten. Budgets:
 | File state | Item |
 | --- | --- |
 | Loaded diff (git mode, files-mode round diffs) | `diff` item. The old side is rebuilt from the new content and the hunks (`reconstructOldContent`) so Pierre can expand context; if content and hunks disagree it falls back to the patch alone. |
+| File changed since it was ticked Viewed (`viewMode: 'since-viewed'`) | `diff` item built from `file.sinceViewedHunks`, always as a modified file (`diffSource`). Its old side is the viewed version, not the diff base, so old-side comments are not anchored there and cannot be started. Applies to the review list only: story chapters show the same file's base diff (`showsSinceViewed`). |
 | Files-mode code file | `file` item with the whole file (`buildFileContents`). |
 | Markdown in Document view | Empty `file` item whose line-0 annotation is the rendered document (`kind: 'document'`). |
 | Renderer-claimed code file in its rendered view (`viewMode: 'rendered'`, e.g. `*.mmd` on Diagram) | Same document item, holding one block that spans the whole file. Source switches back to the diff (git) or code (files). |

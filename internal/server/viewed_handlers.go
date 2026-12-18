@@ -23,7 +23,7 @@ func (s *Server) handleViewed(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, map[string]any{"files": files})
 	case http.MethodPut:
-		r.Body = http.MaxBytesReader(w, r.Body, 4<<20)
+		r.Body = http.MaxBytesReader(w, r.Body, 10<<20)
 		var req struct {
 			Files []session.ViewedUpdate `json:"files"`
 		}
@@ -45,4 +45,23 @@ func (s *Server) handleViewed(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 	}
+}
+
+// serveSinceViewedDiff answers GET /api/file/diff?path=X&since=viewed with
+// what changed in the file since the reviewer ticked it viewed.
+func serveSinceViewedDiff(w http.ResponseWriter, sess *Session, path, since string) {
+	if since != "viewed" {
+		http.Error(w, "Bad request: since must be viewed", http.StatusBadRequest)
+		return
+	}
+	result, ok, err := sess.SinceViewedDiff(path)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if !ok {
+		http.Error(w, "No viewed version of this file", http.StatusNotFound)
+		return
+	}
+	writeJSON(w, result)
 }

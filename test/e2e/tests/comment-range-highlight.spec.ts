@@ -1,5 +1,5 @@
 import { test, expect, type Locator, type APIRequestContext } from '@playwright/test';
-import { addComment, clearAllComments, loadPage, goSection, switchToDocumentView, reviewScroller, setDiffStyle } from './helpers';
+import { addComment, clearAllComments, loadPage, goSection, switchToDocumentView, reviewScroller, rowStates, setDiffStyle, type RowState } from './helpers';
 
 // Every block that overlaps one of `ranges` carries has-comment, and no other
 // block does. Re-read until the document settles (comments render async).
@@ -62,28 +62,6 @@ test.describe('Comment Range Highlighting — Document View', () => {
 // (--crit-comment-range-bg from the selected palette) instead of the
 // addition/deletion colour, on the commented side only.
 // ============================================================
-
-type RowState = { index: number; line: number; type: string; tinted: boolean };
-
-// Rendered rows of one Pierre column in visual order, with whether each
-// line's content cell shows the comment-range tint.
-async function rowStates(item: Locator, column: 'unified' | 'additions' | 'deletions'): Promise<RowState[]> {
-  const rows = item.locator(`code[data-${column}] [data-content] > [data-line]`);
-  await expect(rows.first()).toBeVisible();
-  return rows.evaluateAll(els => {
-    const probe = document.createElement('span');
-    probe.style.backgroundColor = 'var(--crit-comment-range-bg)';
-    document.body.appendChild(probe);
-    const tint = getComputedStyle(probe).backgroundColor;
-    probe.remove();
-    return els.map((el, index) => ({
-      index,
-      line: Number((el as HTMLElement).dataset.line),
-      type: (el as HTMLElement).dataset.lineType || '',
-      tinted: getComputedStyle(el).backgroundColor === tint,
-    }));
-  });
-}
 
 // Pierre virtualizes lines inside a file too: an annotation below the fold
 // stays unslotted until its line mounts. Wheel down through the file until

@@ -92,6 +92,12 @@
       storyCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
       return;
     }
+    const owner = files.find(function(f) {
+      return (f.comments || []).some(function(c) { return c.id === id; });
+    });
+    if (owner && leaveSinceViewedFor(owner, owner.comments.find(function(c) { return c.id === id; }))) {
+      renderFileByPath(owner.path);
+    }
     // A card already mounted in the review list is scrolled to directly.
     // pierreJumpToComment is for cards not mounted yet: it scrolls to the file
     // first, which jumps the page to the top of the file and back when the
@@ -107,9 +113,6 @@
       scrollPierreElementIntoView(card, function() { return seq === pierreJumpSeq; });
       return;
     }
-    const owner = files.find(function(f) {
-      return (f.comments || []).some(function(c) { return c.id === id; });
-    });
     if (owner) {
       pierreJumpToComment(id, owner.path, flashCommentRefCard);
       return;
@@ -571,6 +574,7 @@
   let serverViewed = {};  // path -> mark saved in the review file
   let serverViewedLoaded = false;
   let viewedPersistChain = Promise.resolve();  // keeps saves in click order
+  const keptFullView = new Map();  // path -> fileHash of the version the reader switched to the full view
   let defaultMarkdownView = '';  // config default_markdown_view; 'document' inits markdown to document view in git mode (issue #926)
 
   // Initial viewMode for a file. File mode always opens document view, or the
@@ -1163,7 +1167,13 @@
     });
     // restoreViewedState runs again on scope reloads and must see this mark.
     marks.forEach(function(mark) { serverViewed[mark.path] = mark; });
-    const body = JSON.stringify({ files: marks });
+    const body = JSON.stringify({ files: marks.map(function(mark, i) {
+      return Object.assign({ content: window.crit.sinceViewed.viewedText(list[i], auto), scope: shownDiffScope() }, mark);
+    }) });
+    list.forEach(function(f) {
+      keptFullView.delete(f.path);
+      setSinceViewedHunks(f, null);
+    });
     viewedPersistChain = viewedPersistChain.then(function() {
       return fetch('/api/viewed', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: body });
     }).then(function(res) {
@@ -1208,6 +1218,95 @@
     updateTreeViewedState();
   }
 
+  // The scope of the diffs on the page, or '' outside git mode: scopes exist
+  // only there, but the setting outlives a git review.
+  function shownDiffScope() {
+    return session.mode === 'git' ? currentFileDataScope() : '';
+  }
+
+  function hasSinceViewed(file) {
+    return !!(file.sinceViewedHunks && file.sinceViewedHunks.length);
+  }
+
+  function setSinceViewedHunks(file, hunks) {
+    file.sinceViewedHunks = hunks;
+    file.viewMode = window.crit.sinceViewed.nextViewMode({
+      hunks: hunks,
+      viewMode: file.viewMode,
+      fallback: initialViewMode(file.fileType, file.path),
+      keptFull: !!file.fileHash && keptFullView.get(file.path) === file.fileHash,
+    });
+  }
+
+  // Finds the files that changed after they were ticked viewed and opens them
+  // on those changes. The marks decide, not file.viewed, which a change has
+  // already cleared. Any failure leaves the full view.
+  async function loadSinceViewed(list) {
+    // A lone file outside git mode has no header to switch views from.
+    const lone = session.mode !== 'git' && (session.files || []).length === 1;
+    await Promise.all(list.map(async function(file) {
+      const mark = serverViewed[file.path];
+      let hunks = null;
+      if (!lone && window.crit.sinceViewed.qualifies(mark, file, {
+        isCurrent: !!mark && viewedMarkIsCurrent(mark, file), scope: shownDiffScope(), commit: diffCommit,
+      })) hunks = await fetchSinceViewedHunks(file);
+      setSinceViewedHunks(file, hunks);
+    }));
+  }
+
+  // The server diffs against its own copy of the file. Its hunks fit this
+  // page's text only when both are the same version.
+  async function fetchSinceViewedHunks(file) {
+    try {
+      // The files paint only after this, and a line diff of a very large file
+      // can take many seconds.
+      const res = await fetch('/api/file/diff?path=' + enc(file.path) + '&since=viewed', { signal: AbortSignal.timeout(2000) });
+      if (!res.ok) return null;
+      const diff = await res.json();
+      if (diff.file_hash !== file.fileHash) return null;
+      autoExpandSmallGaps({ content: file.content, diffHunks: diff.hunks });
+      return diff.hunks;
+    } catch {
+      return null;
+    }
+  }
+
+  // The reader's own choice of view. Leaving the new changes holds until the
+  // file changes again.
+  function chooseViewMode(file, mode) {
+    if (mode === 'since-viewed') keptFullView.delete(file.path);
+    else if (hasSinceViewed(file)) keptFullView.set(file.path, file.fileHash);
+    file.viewMode = mode;
+  }
+
+  // Whether the file is on screen as its new changes. Story chapters always
+  // show the diff base, whatever view the review list has the file in.
+  function showsSinceViewed(file) {
+    return file.viewMode === 'since-viewed' && pierreViewActive();
+  }
+
+  // In the Since viewed view the old side is the viewed version, not the diff
+  // base, so old-side line numbers of comments name other lines there.
+  function isBaseSideHidden(file, side) {
+    return side === 'old' && showsSinceViewed(file);
+  }
+
+  // Switches the file to its full view when a line comment or form is on a
+  // line the new changes leave out. Returns whether it did.
+  function leaveSinceViewedFor(file, anchor) {
+    if (!showsSinceViewed(file) || pierreAnchorTest(file)(anchor)) return false;
+    file.viewMode = initialViewMode(file.fileType, file.path);
+    return true;
+  }
+
+  // An open form on a line that is not shown would hide what was typed in it.
+  function keepOpenFormsShown() {
+    activeForms.forEach(function(form) {
+      const file = form.filePath && !form.editingId && getFileByPath(form.filePath);
+      if (file) leaveSinceViewedFor(file, { scope: form.scope, side: form.side, end_line: form.endLine });
+    });
+  }
+
   // Reads a JSON object from localStorage, or {} when storage is blocked
   // (some privacy modes throw on access) or the value is unreadable.
   function readStoredObject(key) {
@@ -1239,6 +1338,7 @@
   function toggleViewed(filePath) {
     const file = getFileByPath(filePath);
     if (!file) return;
+    const leavesSinceViewed = showsSinceViewed(file);
     file.viewed = !file.viewed;
     delete file.viewedHunks;
     saveViewedState();
@@ -1250,6 +1350,8 @@
     // state included).
     if (!pierreView) return;
     pierreView.setCollapsed(file, file.viewed ? true : file.collapsed);
+    // Cards above the diff are cached elements and still carry that view's label.
+    if (leavesSinceViewed) renderFileByPath(filePath);
     pierreFindLoadPending();
   }
 
@@ -1572,6 +1674,7 @@
     await loadServerViewed();
     restoreViewedState();
     applyAutoViewedOnce(autoViewedPatterns);
+    await loadSinceViewed(files);
     updateDiffModeToggle();
     renderFileTree();
     // The Pierre bundle loads as an ES module in parallel with this script.
@@ -2143,6 +2246,14 @@
   // comment pulled in, so comment anchors stay visible. Same model the story
   // view and outdated-comment logic use.
   function pierrePreparedHunks(file) {
+    if (showsSinceViewed(file)) {
+      expandHunksForComments({
+        content: file.content,
+        diffHunks: file.sinceViewedHunks,
+        comments: file.comments.filter(function(c) { return !isBaseSideHidden(file, c.side); }),
+      });
+      return file.sinceViewedHunks;
+    }
     autoExpandSmallGaps(file);
     expandHunksForComments(file);
     return file.diffHunks || [];
@@ -2179,7 +2290,8 @@
     if (file.orphaned) return 'This file is no longer part of the review.';
     if (BLOB_FILE_TYPES[file.fileType]) return 'Binary file';
     const noHunks = !file.diffHunks || file.diffHunks.length === 0;
-    if (file.viewMode === 'document' || file.viewMode === 'rendered-diff' || file.viewMode === 'rendered' || !noHunks) return null;
+    if (file.viewMode === 'document' || file.viewMode === 'rendered-diff' || file.viewMode === 'rendered' ||
+        showsSinceViewed(file) || !noHunks) return null;
     if (file.status === 'deleted') return 'This file was deleted.';
     if (file.status === 'renamed') return 'File renamed without changes.';
     return null;
@@ -2245,15 +2357,15 @@
       }
       return out;
     }
-    const lineKeys = renderedDiffLineKeys(pierrePreparedHunks(file));
+    const anchored = pierreAnchorTest(file);
     // File-level threads and the outdated notice sit together, on the old
     // side (left of a split diff) unless the file has none.
-    const fileSide = A.fileLevelSide(file.status);
+    const fileSide = A.fileLevelSide(window.crit.pierreView.diffSource(file).status);
     let outdated = false;
     for (let i = 0; i < (file.comments || []).length; i++) {
       const c = file.comments[i];
       if (hideResolved && c.resolved) continue;
-      if (c.scope !== 'file' && !lineKeys.has(c.end_line + ':' + (c.side === 'old' ? 'old' : ''))) {
+      if (!anchored(c)) {
         outdated = true;
         continue;
       }
@@ -2547,7 +2659,9 @@
       return function(c) { return c.scope === 'file' || c.end_line <= count; };
     }
     const keys = renderedDiffLineKeys(pierrePreparedHunks(file));
-    return function(c) { return c.scope === 'file' || keys.has(c.end_line + ':' + (c.side === 'old' ? 'old' : '')); };
+    return function(c) {
+      return c.scope === 'file' || (!isBaseSideHidden(file, c.side) && keys.has(c.end_line + ':' + (c.side === 'old' ? 'old' : '')));
+    };
   }
 
   function buildPierreOutdated(filePath) {
@@ -2567,7 +2681,7 @@
       if (headerLeft) {
         const badge = document.createElement('span');
         badge.className = 'outdated-badge';
-        badge.textContent = 'Outdated';
+        badge.textContent = showsSinceViewed(file) ? 'Outside new changes' : 'Outdated';
         headerLeft.appendChild(badge);
       }
       section.appendChild(el);
@@ -2642,7 +2756,12 @@
       return loadSingleFile({
         path: file.path, old_path: file.oldPath, status: file.status, file_type: file.fileType, lang: file.lang,
         additions: file.additions, deletions: file.deletions, generated: file.generated,
-      }, currentFileDataScope(), signal).then(function(loaded) {
+      }, currentFileDataScope(), signal).then(async function(loaded) {
+        if (loaded) {
+          loaded.viewMode = file.viewMode;
+          await loadSinceViewed([loaded]);
+          file.viewMode = loaded.viewMode;
+        }
         if (!loaded || file.viewMode !== 'rendered-diff') return loaded;
         // A Rendered view restored while the file was lazy: build its
         // Before blocks, or fall back to Document without base content.
@@ -3078,8 +3197,9 @@
       if (!isCurrent()) return;
       const file = getFileByPath(filePath);
       if (!file) return;
-      if (file.collapsed) pierreView.setCollapsed(file, false);
       const comment = (file.comments || []).find(function(c) { return c.id === commentId; });
+      if (comment && leaveSinceViewedFor(file, comment)) renderFileByPath(filePath);
+      if (file.collapsed) pierreView.setCollapsed(file, false);
       const inDocument = pierreIsDocumentView(file) && comment && comment.scope !== 'file';
       const anchored = comment && comment.scope !== 'file' && !inDocument && pierreAnchorTest(file)(comment);
       if (anchored) pinTreeActive(filePath);
@@ -3272,7 +3392,7 @@
 
   function pierreQuotedComments(file) {
     if (!file) return [];
-    const quoted = (file.comments || []).filter(function(c) { return c.quote && !c.resolved && c.scope !== 'file'; })
+    const quoted = (file.comments || []).filter(function(c) { return c.quote && !c.resolved && c.scope !== 'file' && !isBaseSideHidden(file, c.side); })
       .map(function(c) { return { id: c.id, start: c.start_line, end: c.end_line, side: c.side || '', quote: c.quote, offset: c.quote_offset }; })
       .concat(getFormsForFile(file.path).filter(function(f) { return f.quote && !f.editingId; })
         .map(function(f) { return { start: f.startLine, end: f.endLine, side: f.side || '', quote: f.quote, offset: f.quoteOffset }; }));
@@ -3294,14 +3414,14 @@
     for (let i = 0; i < files.length; i++) {
       const f = files[i];
       const commentRanges = (f.comments || []).filter(function(c) {
-        return c.scope !== 'file' && !(hideResolved && c.resolved);
+        return c.scope !== 'file' && !(hideResolved && c.resolved) && !isBaseSideHidden(f, c.side);
       }).map(function(c) { return { start: c.start_line, end: c.end_line, old: c.side === 'old' }; });
       const formRanges = getFormsForFile(f.path).filter(function(form) {
         return form.scope !== 'file' && form.startLine && (form.afterBlockIndex === null || form.afterBlockIndex === undefined);
       }).map(function(form) { return { start: form.startLine, end: form.endLine, old: form.side === 'old' }; });
       if (!commentRanges.length && !formRanges.length) continue;
       const key = (unified ? 'u' : 's') + JSON.stringify([commentRanges, formRanges]) +
-        (f.fileHash || '') + ':' + (f.diffHunks || []).length + ':' + f.viewMode;
+        (f.fileHash || '') + ':' + (f.diffHunks || []).length + ':' + f.viewMode + ':' + showsSinceViewed(f);
       let hit = pierreRangeCache.get(f.path);
       if (!hit || hit.key !== key) {
         hit = { key: key, commented: window.crit.pierreDOM.pierreLineSelectors(f, commentRanges, unified, pierreIsFileView(f), pierrePreparedHunks(f)), forming: window.crit.pierreDOM.pierreLineSelectors(f, formRanges, unified, pierreIsFileView(f), pierrePreparedHunks(f)) };
@@ -3501,6 +3621,7 @@
     }
     document.body.classList.add('pierre-review');
     renderReviewConversation();
+    keepOpenFormsShown();
     const view = ensurePierreView();
     view.setRenderOptions(Object.assign(pierreDisplayOptions(), { layout: pierreListLayout() }));
     view.setDiffStyle(diffMode);
@@ -3986,13 +4107,15 @@
     // overrides per-file toggle).
     const hasHunks = !!(file.diffHunks && file.diffHunks.length > 0);
     const showSource = session.mode !== 'git' && !file.orphaned;
-    if (file.fileType === 'markdown' && (hasHunks || showSource) && !diffActive) {
+    const sinceViewed = hasSinceViewed(file);
+    if (file.fileType === 'markdown' && (sinceViewed || ((hasHunks || showSource) && !diffActive))) {
       const hasRendered = hasRenderedDiff(file);
       const toggle = document.createElement('div');
       toggle.className = 'file-header-toggle';
       toggle.setAttribute('role', 'group');
       toggle.setAttribute('aria-label', 'View for ' + file.path);
       toggle.innerHTML =
+        (sinceViewed ? '<button type="button" class="toggle-btn' + (file.viewMode === 'since-viewed' ? ' active' : '') + '" data-mode="since-viewed" aria-pressed="' + (file.viewMode === 'since-viewed' ? 'true' : 'false') + '">Since viewed</button>' : '') +
         '<button type="button" class="toggle-btn' + (file.viewMode === 'document' ? ' active' : '') + '" data-mode="document" aria-pressed="' + (file.viewMode === 'document' ? 'true' : 'false') + '">Document</button>' +
         (hasRendered ? '<button type="button" class="toggle-btn' + (file.viewMode === 'rendered-diff' ? ' active' : '') + '" data-mode="rendered-diff" aria-pressed="' + (file.viewMode === 'rendered-diff' ? 'true' : 'false') + '">Rendered</button>' : '') +
         (hasHunks ? '<button type="button" class="toggle-btn' + (file.viewMode === 'diff' ? ' active' : '') + '" data-mode="diff" aria-pressed="' + (file.viewMode === 'diff' ? 'true' : 'false') + '">Diff</button>' : '') +
@@ -4013,7 +4136,7 @@
         const ready = mode === 'rendered-diff' ? ensurePreviousLineBlocks(file) : null;
         Promise.resolve(ready).then(function() {
           if (file._viewModeToken !== token) return;
-          file.viewMode = mode;
+          chooseViewMode(file, mode);
           renderFileByPath(file.path);
         });
       });
@@ -4043,8 +4166,9 @@
 
     // <label> / Source toggle for a file a pluggable renderer claims. Source
     // is the file's usual view: the diff in git mode, the file in files mode.
+    // Any other code file gets a toggle only to leave the Since viewed view.
     const fileRenderer = fileRendererFor(file);
-    if (fileRenderer) {
+    if (fileRenderer || (sinceViewed && file.fileType !== 'markdown')) {
       const sourceMode = session.mode === 'git' ? 'diff' : 'document';
       const toggle = document.createElement('div');
       toggle.className = 'file-header-toggle';
@@ -4055,7 +4179,9 @@
         return '<button type="button" class="toggle-btn' + (on ? ' active' : '') + '" data-mode="' + mode +
           '" aria-pressed="' + on + '">' + escapeHtml(label) + '</button>';
       };
-      toggle.innerHTML = toggleBtn('rendered', fileRenderer.label) + toggleBtn(sourceMode, 'Source');
+      toggle.innerHTML = (sinceViewed ? toggleBtn('since-viewed', 'Since viewed') : '') + (fileRenderer
+        ? toggleBtn('rendered', fileRenderer.label) + toggleBtn(sourceMode, 'Source')
+        : toggleBtn(sourceMode, session.mode !== 'git' ? 'Full file' : currentFileDataScope() === 'branch' ? 'Branch diff' : 'Full diff'));
       toggle.addEventListener('click', function(e) {
         const btn = e.target.closest('.toggle-btn');
         if (!btn) return;
@@ -4066,7 +4192,7 @@
           selectionStart = null;
           selectionEnd = null;
         }
-        file.viewMode = btn.dataset.mode;
+        chooseViewMode(file, btn.dataset.mode);
         renderFileByPath(file.path);
       });
       header.appendChild(toggle);
@@ -5128,7 +5254,17 @@
     return file ? file.fileHash : '';
   }
 
+  // Whether a new form is on a base line the review list is not showing. Tells
+  // the reader where such lines are.
+  function refusesOldSide(form) {
+    const file = getFileByPath(form.filePath);
+    if (form.editingId || !file || !isBaseSideHidden(file, form.side)) return false;
+    showMiniToast('Switch to the full diff to comment on removed lines.');
+    return true;
+  }
+
   function openForm(newForm) {
+    if (refusesOldSide(newForm)) return;
     rememberKeyboardFocusFromForm(newForm);
     if (!newForm.editingId && newForm.fileHash === undefined) {
       newForm.fileHash = commentFileHash(newForm.filePath, newForm.side);
@@ -5989,6 +6125,7 @@
       }
     }
     if (restored) {
+      keepOpenFormsShown();
       // Render all files that have restored forms (deduplicated)
       const renderedFiles = {};
       activeForms.forEach(function(f) {
@@ -8272,6 +8409,7 @@
     session = sessionRes;
     reviewComments = sessionRes.review_comments || [];
     const loaded = await loadAllFileData(session.files || [], currentFileDataScope());
+    await loadSinceViewed(loaded);
     if (gen !== reviewFetchGen) return false;
     files = loaded;
     hiddenUnresolved = session.hidden_unresolved || 0;
@@ -8280,6 +8418,8 @@
       const prev = prevState[files[fi].path];
       if (prev) {
         const contentChanged = prev.fileHash && files[fi].fileHash && prev.fileHash !== files[fi].fileHash;
+        // loadSinceViewed has decided on entering and on leaving this view.
+        if ([prev.viewMode, files[fi].viewMode].includes('since-viewed')) prev.viewMode = files[fi].viewMode;
         // Rendered needs base content; a loaded file without it falls
         // back to Document. Lazy files are checked once they load. A
         // renderer's view needs a renderer that still applies (the file
@@ -8712,6 +8852,10 @@
   // ===== Toggle Diff (rendered diff view for file mode) =====
   document.getElementById('diffToggle').addEventListener('click', function() {
     diffActive = !diffActive;
+    // The round diff is drawn in the document, so it needs that view.
+    if (diffActive) files.forEach(function(f) {
+      if (f.fileType === 'markdown' && showsSinceViewed(f)) chooseViewMode(f, initialViewMode(f.fileType, f.path));
+    });
     updateDiffModeToggle();
     renderAllFiles();
   });
@@ -9675,6 +9819,7 @@
         const viewedLoad = loadServerViewed();
         const loadedFiles = await loadAllFileData(session.files, currentFileDataScope());
         await viewedLoad;
+        await loadSinceViewed(loadedFiles);
         if (requestVersion !== reloadRequestVersion) return;
         files = loadedFiles;
         hiddenUnresolved = session.hidden_unresolved || 0;
@@ -10670,6 +10815,7 @@
   // then typing the template would. The key is the comment's own, so no open
   // form or draft is touched.
   function submitPinnedTemplate(form, text) {
+    if (refusesOldSide(form)) return null;
     return submitComment(text, Object.assign({}, form, { formKey: 'pinned:' + Date.now() }));
   }
 
@@ -11590,7 +11736,9 @@
       lang: file.lang,
       additions: file.additions,
       deletions: file.deletions,
-    }, currentFileDataScope()).then(function (loaded) {
+    }, currentFileDataScope()).then(async function (loaded) {
+      loaded.viewMode = file.viewMode;
+      await loadSinceViewed([loaded]);
       file.oldPath = loaded.oldPath;
       file.content = loaded.content;
       file.previousContent = loaded.previousContent;
@@ -11600,6 +11748,8 @@
       file.previousLineBlocks = loaded.previousLineBlocks;
       file.tocItems = loaded.tocItems;
       file.fileHash = loaded.fileHash;
+      file.sinceViewedHunks = loaded.sinceViewedHunks;
+      file.viewMode = loaded.viewMode;
       file.lazy = false;
       recheckViewedMark(file);
       reconcileStoryViewed(file);

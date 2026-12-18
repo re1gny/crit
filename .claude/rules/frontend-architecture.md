@@ -64,6 +64,7 @@ All custom JS uses the IIFE + dual-export pattern:
 | `crit-diff-renderer.js` | `window.crit.diffRenderer` | Word-level diff for the rendered markdown diff (files mode rounds) |
 | `crit-pierre-adapter.js` | `window.crit.pierreAdapter` | Pure mapping: Crit hunks/comments/forms → Pierre diffs, annotations, themes |
 | `crit-pierre-view.js` | `window.crit.pierreView` | The review list on Pierre CodeView (items, lazy hydration, annotation cache, jumps) |
+| `crit-since-viewed.js` | `window.crit.sinceViewed` | Which files open on only the changes made since they were ticked Viewed, and which text a tick saves |
 | `crit-selection-toolbar.js` | `window.crit.selectionToolbar` | Toolbar on a mouse selection: pinned template buttons and Comment (trigger, placement and Comment button style per Settings > Selection toolbar, dismissal); vendored by crit-web |
 
 ## ContentRenderer Interface

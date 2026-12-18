@@ -147,6 +147,28 @@ export function selectedRows(item: Locator, column = 'code') {
   }, column);
 }
 
+export type RowState = { index: number; line: number; type: string; tinted: boolean };
+
+// Rendered rows of one Pierre column in visual order, with whether each
+// line's content cell shows the comment-range tint.
+export async function rowStates(item: Locator, column: 'unified' | 'additions' | 'deletions'): Promise<RowState[]> {
+  const rows = item.locator(`code[data-${column}] [data-content] > [data-line]`);
+  await expect(rows.first()).toBeVisible();
+  return rows.evaluateAll(els => {
+    const probe = document.createElement('span');
+    probe.style.backgroundColor = 'var(--crit-comment-range-bg)';
+    document.body.appendChild(probe);
+    const tint = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    return els.map((el, index) => ({
+      index,
+      line: Number((el as HTMLElement).dataset.line),
+      type: (el as HTMLElement).dataset.lineType || '',
+      tinted: getComputedStyle(el).backgroundColor === tint,
+    }));
+  });
+}
+
 // Line-number cell of one line (same side rules as diffLine).
 export function diffLineNumber(item: Locator, line: number, side: DiffSide = 'new'): Locator {
   const n = `[data-column-number="${line}"]`;

@@ -480,3 +480,16 @@ test('newly mounted stubs hydrate after the scroll callback sampled the previous
   assert.equal(view.isStub('lazy.go'), false);
   view.destroy();
 });
+
+test('the since-viewed view diffs two versions of one file, whatever its status', function() {
+  const fake = fakePierre();
+  const view = makeView(fake);
+  const patch = (viewMode, status) => {
+    view.setFiles([file('a.go', { viewMode, status, oldPath: 'old.go' })]);
+    return view.viewer.items.get('a.go').fileDiff.patch;
+  };
+  assert.match(patch('diff', 'added'), /--- \/dev\/null/);
+  for (const status of ['added', 'renamed']) {
+    assert.match(patch('since-viewed', status), /--- a\/a\.go\n\+\+\+ b\/a\.go\n@@ -1,2 \+1,2 @@/);
+  }
+});

@@ -1,10 +1,11 @@
 import { test, expect, type Page, type APIRequestContext } from '@playwright/test';
 import * as fs from 'fs';
+import * as path from 'path';
 import { execSync } from 'child_process';
 import {
-  clearAllComments, loadPage, clearFocus, fileHeader, fileItem, focusedFile, focusedRows, hoverLine, pressUntil,
-  hoveredFile, reviewScroller, revealFile, treePaths, waitForScrollStable,
-  readFixtureState, roundComplete, switchToDocumentView,
+  addComment, clearAllComments, loadPage, clearFocus, diffLine, expectCardOnScreen, fileHeader, fileItem, focusedFile,
+  focusedRows, getReviewFilePath, hoverLine, openLineComment, pressUntil, hoveredFile, reviewScroller, revealFile, setDiffStyle,
+  switchScope, treePaths, waitForScrollStable, readFixtureState, roundComplete, switchToDocumentView,
 } from './helpers';
 
 // Viewed marks live in the review file as well as per-origin localStorage, so
@@ -573,5 +574,267 @@ test.describe('Viewed marks in the review file', () => {
     await loadPage(page);
     await revealFile(page, filePath);
     await expect(viewedBox(page, filePath)).not.toBeChecked();
+  });
+});
+
+test.describe('Since viewed — Git Mode', () => {
+  const FILE = 'routes.go';
+  const originals = new Map<string, string>();
+
+  // Fixture files are edited in the working tree and put back in afterEach, so
+  // no commit is left for later specs.
+  function write(file: string, change: (text: string) => string) {
+    const filePath = path.join(readFixtureState().CRIT_FIXTURE_DIR, file);
+    const text = fs.readFileSync(filePath, 'utf8');
+    if (!originals.has(filePath)) originals.set(filePath, text);
+    const changed = change(text);
+    expect(changed).not.toBe(text);
+    fs.writeFileSync(filePath, changed);
+  }
+
+  async function nextRound(request: APIRequestContext, file: string, change: (text: string) => string) {
+    write(file, change);
+    await roundComplete(request);
+  }
+
+  // Line 31 of routes.go, in the long unchanged stretch of its full diff.
+  const editCategories = (status: string) => (text: string) =>
+    text.replace(/(func handleCategories.*\n\tw\.WriteHeader\()[^)]*/, `$1${status}`);
+  // Line 43.
+  const editSettings = (text: string) =>
+    text.replace(/(func handleSettings.*\n\tw\.WriteHeader\()[^)]*/, '$1http.StatusGone');
+
+  async function tick(page: Page, file: string) {
+    await revealFile(page, file);
+    const saved = page.waitForResponse(r => new URL(r.url()).pathname === '/api/viewed' && r.request().method() === 'PUT');
+    await viewedBox(page, file).check();
+    expect((await saved).status()).toBe(204);
+  }
+
+  function viewButton(page: Page, name: string, file = FILE) {
+    return fileHeader(page, file).locator('.file-header-toggle').getByRole('button', { name });
+  }
+
+  async function expectSinceViewed(page: Page, file = FILE) {
+    await revealFile(page, file);
+    await expect(viewButton(page, 'Since viewed', file)).toHaveAttribute('aria-pressed', 'true');
+  }
+
+  function changedRows(page: Page, file = FILE) {
+    return fileItem(page, file).locator('[data-line-type="change-addition"][data-line], [data-line-type="change-deletion"][data-line]');
+  }
+
+  test.beforeEach(async ({ page, request }) => {
+    await clearAllComments(request);
+    await loadFreshReview(page);
+  });
+
+  test.afterEach(async ({ request }) => {
+    if (!originals.size) return;
+    for (const [filePath, text] of originals) fs.writeFileSync(filePath, text);
+    originals.clear();
+    await roundComplete(request);
+  });
+
+  test('an edited file opens on the new edit, with the full diff one click away', async ({ page, request }) => {
+    await tick(page, FILE);
+    await nextRound(request, FILE, editCategories('http.StatusAccepted'));
+
+    await expectSinceViewed(page);
+    await expect(viewedBox(page, FILE)).not.toBeChecked();
+    await expectExpanded(page, FILE);
+    const item = fileItem(page, FILE);
+    await expect(changedRows(page)).toHaveCount(2);
+    await expect(diffLine(item, 31, 'old')).toContainText('http.StatusOK');
+    await expect(diffLine(item, 31)).toContainText('http.StatusAccepted');
+
+    await viewButton(page, 'Full diff').click();
+    await expect(viewButton(page, 'Full diff')).toHaveAttribute('aria-pressed', 'true');
+    await expect(diffLine(item, 4)).toHaveAttribute('data-line-type', 'change-addition');
+
+    await viewButton(page, 'Since viewed').click();
+    await expect(diffLine(item, 4)).toHaveCount(0);
+    await expect(changedRows(page)).toHaveCount(2);
+  });
+
+  test('edits of two rounds show together, also after a page reload', async ({ page, request }) => {
+    await tick(page, FILE);
+    await nextRound(request, FILE, editCategories('http.StatusAccepted'));
+    await expectSinceViewed(page);
+    await nextRound(request, FILE, editSettings);
+
+    await expect(changedRows(page)).toHaveCount(4);
+    await loadPage(page);
+    await expectSinceViewed(page);
+    await expect(changedRows(page)).toHaveCount(4);
+  });
+
+  test('the full diff stays chosen until the file changes again', async ({ page, request }) => {
+    await tick(page, FILE);
+    await nextRound(request, FILE, editCategories('http.StatusAccepted'));
+    await expectSinceViewed(page);
+    await viewButton(page, 'Full diff').click();
+
+    // The edit of another file proves that the page took the round.
+    await nextRound(request, 'legacy.go', text => text.replace('func New1()', 'func Renamed1()'));
+    await expect((await revealFile(page, 'legacy.go')).getByText('Renamed1')).toBeAttached();
+    await revealFile(page, FILE);
+    await expect(viewButton(page, 'Full diff')).toHaveAttribute('aria-pressed', 'true');
+
+    await nextRound(request, FILE, editSettings);
+    await expectSinceViewed(page);
+  });
+
+  test('ticking again starts over from the text on screen', async ({ page, request }) => {
+    await tick(page, FILE);
+    await nextRound(request, FILE, editCategories('http.StatusAccepted'));
+    await expectSinceViewed(page);
+    await tick(page, FILE);
+    await expectCollapsed(page, FILE);
+    await expect(viewButton(page, 'Since viewed')).toHaveCount(0);
+
+    await nextRound(request, FILE, editSettings);
+    await expectSinceViewed(page);
+    await expect(changedRows(page)).toHaveCount(2);
+    await expect(diffLine(fileItem(page, FILE), 43)).toContainText('http.StatusGone');
+  });
+
+  test('an edit that was undone leaves nothing new to show', async ({ page, request }) => {
+    await tick(page, FILE);
+    await nextRound(request, FILE, editCategories('http.StatusAccepted'));
+    await expectSinceViewed(page);
+    await nextRound(request, FILE, editCategories('http.StatusOK'));
+
+    await expect(viewButton(page, 'Since viewed')).toHaveCount(0);
+    await revealFile(page, FILE);
+    await expect(diffLine(fileItem(page, FILE), 4)).toHaveAttribute('data-line-type', 'change-addition');
+  });
+
+  test('a line removed from a new file shows on the old side of a split diff', async ({ page, request }) => {
+    await setDiffStyle(page, 'split');
+    await tick(page, 'handler.js');
+    await nextRound(request, 'handler.js', text => text.slice(text.indexOf('\n') + 1));
+
+    await expectSinceViewed(page, 'handler.js');
+    const item = fileItem(page, 'handler.js');
+    await expect(item.locator('code[data-deletions] [data-line="1"]')).toContainText('Request handler');
+    await expect(changedRows(page, 'handler.js')).toHaveCount(1);
+  });
+
+  test('a file that was viewed empty shows its first lines as new', async ({ page, request }) => {
+    const put = await request.put('/api/viewed', {
+      data: { files: [{
+        path: FILE, viewed: true, content: '',
+        file_hash: 'sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+      }] },
+    });
+    expect(put.status()).toBe(204);
+    await loadPage(page);
+    await expectSinceViewed(page);
+    const item = fileItem(page, FILE);
+    await expect(diffLine(item, 1)).toHaveAttribute('data-line-type', 'change-addition');
+    await expect(diffLine(item, 1)).toHaveText('package main');
+  });
+
+  test('a comment outside the new edits is set apart and opens the full diff', async ({ page, request }) => {
+    await tick(page, FILE);
+    await nextRound(request, FILE, editCategories('http.StatusAccepted'));
+    const outside = await addComment(request, FILE, 4, 'On an earlier change');
+    const inside = await addComment(request, FILE, 31, 'On the new edit');
+    await loadPage(page);
+    await expectSinceViewed(page);
+
+    const item = fileItem(page, FILE);
+    const block = item.locator('.outdated-diff-comments');
+    await expect(block.locator('.comment-card')).toHaveCount(1);
+    await expect(block.locator('.outdated-badge')).toHaveText('Outside new changes');
+    await expect(block).toContainText('On an earlier change');
+
+    await page.locator('#commentCount').click();
+    const panelCard = (id: string) => page.locator(`.panel-comment-block .comment-card[data-comment-id="${id}"]`);
+    await panelCard(inside.id).click();
+    await expectCardOnScreen(page, inside.id);
+    await expect(viewButton(page, 'Since viewed')).toHaveAttribute('aria-pressed', 'true');
+
+    await panelCard(outside.id).click();
+    await expect(viewButton(page, 'Full diff')).toHaveAttribute('aria-pressed', 'true');
+    await expectCardOnScreen(page, outside.id);
+    await expect(block).toHaveCount(0);
+  });
+
+  test('an unsent comment outside the new edits keeps the full diff open', async ({ page, request }) => {
+    const form = await openLineComment(page, await revealFile(page, FILE), 4);
+    await form.locator('textarea').fill('Half a thought');
+    await tick(page, FILE);
+    await nextRound(request, FILE, editCategories('http.StatusAccepted'));
+
+    // A round closes open forms; their drafts come back with the page.
+    await loadPage(page);
+    await revealFile(page, FILE);
+    await expect(viewButton(page, 'Full diff')).toHaveAttribute('aria-pressed', 'true');
+    await expect(form.locator('textarea')).toHaveValue('Half a thought');
+  });
+
+  test('removed lines cannot be commented on', async ({ page, request }) => {
+    await tick(page, FILE);
+    await nextRound(request, FILE, editCategories('http.StatusAccepted'));
+    await expectSinceViewed(page);
+
+    const item = fileItem(page, FILE);
+    await (await hoverLine(page, item, 31, 'old')).click();
+    await expect(page.getByText('Switch to the full diff to comment on removed lines.')).toBeVisible();
+    await expect(item.locator('.comment-form')).toHaveCount(0);
+  });
+
+  for (const [scope, file] of [['staged', 'utils.go'], ['branch', FILE]]) {
+    test(`a tick in the ${scope} scope saves no text of a file with edits that scope leaves out`, async ({ page, request }) => {
+      await nextRound(request, file, text => text + '\n// not committed or staged\n');
+      await loadPage(page);
+      await switchScope(page, scope);
+      await tick(page, file);
+
+      const marks = (await (await request.get('/api/viewed')).json()).files;
+      expect(marks[file].viewed).toBe(true);
+      const diff = await request.get(`/api/file/diff?path=${file}&since=viewed`);
+      expect(diff.status()).toBe(404);
+    });
+  }
+
+  test('in the branch scope the other view is named after the branch', async ({ page, request }) => {
+    await tick(page, FILE);
+    await nextRound(request, FILE, editCategories('http.StatusAccepted'));
+    await expectSinceViewed(page);
+    await switchScope(page, 'branch');
+
+    await expectSinceViewed(page);
+    await expect(viewButton(page, 'Full diff')).toHaveCount(0);
+    await viewButton(page, 'Branch diff').click();
+    await expect(viewButton(page, 'Branch diff')).toHaveAttribute('aria-pressed', 'true');
+    await expect(diffLine(fileItem(page, FILE), 4)).toHaveAttribute('data-line-type', 'change-addition');
+  });
+
+  test('a comparison that takes too long does not hold up the page', async ({ page, request }) => {
+    await tick(page, FILE);
+    await nextRound(request, FILE, editCategories('http.StatusAccepted'));
+    await expectSinceViewed(page);
+    await page.route(url => url.searchParams.get('since') === 'viewed', () => { /* never answered */ });
+
+    await loadPage(page);
+    const item = await revealFile(page, FILE);
+    await expect(diffLine(item, 4)).toHaveAttribute('data-line-type', 'change-addition');
+    await expect(viewButton(page, 'Since viewed')).toHaveCount(0);
+  });
+
+  test('the full diff opens when the viewed text is gone', async ({ page, request }) => {
+    await tick(page, FILE);
+    await nextRound(request, FILE, editCategories('http.StatusAccepted'));
+    await expectSinceViewed(page);
+    fs.rmSync(path.join(path.dirname(await getReviewFilePath(request)), 'viewed'), { recursive: true });
+
+    await loadPage(page);
+    const item = await revealFile(page, FILE);
+    await expect(diffLine(item, 4)).toHaveAttribute('data-line-type', 'change-addition');
+    await expect(viewButton(page, 'Since viewed')).toHaveCount(0);
+    await expect(page.getByRole('alert').filter({ visible: true })).toHaveCount(0);
   });
 });

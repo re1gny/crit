@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import * as fs from 'fs';
 import { createHash } from 'crypto';
-import { clearAllComments, loadPage, roundComplete, sessionCwd } from './helpers';
+import { clearAllComments, fileHeader, loadPage, revealFile, roundComplete, sessionCwd } from './helpers';
 
 // Files past the eager load limit (25) have no content hash until they load.
 // A viewed mark on one must still go stale when the file changes on disk, and
@@ -55,4 +55,23 @@ test('viewed mark on a lazy file resets when its content changes', async ({ page
     fs.writeFileSync(filePath, original);
     await roundComplete(request);
   }
+});
+
+test('a lazy file that changed after it was viewed loads on the new edits', async ({ page, request }) => {
+  const original = fs.readFileSync(`${await sessionCwd(request)}/${LAZY_FILE}`, 'utf8');
+  const viewedText = original + '\n// was here when the file was viewed\n';
+  const put = await request.put('/api/viewed', {
+    data: { files: [{
+      path: LAZY_FILE, viewed: true, content: viewedText,
+      file_hash: 'sha256:' + createHash('sha256').update(viewedText).digest('hex'),
+    }] },
+  });
+  expect(put.status()).toBe(204);
+
+  await loadPage(page);
+  const item = await revealFile(page, LAZY_FILE);
+  await expect(fileHeader(page, LAZY_FILE).locator('.file-header-toggle').getByRole('button', { name: 'Since viewed' }))
+    .toHaveAttribute('aria-pressed', 'true');
+  await expect(item.locator('[data-line-type="change-deletion"]', { hasText: 'was here when the file was viewed' })).toBeVisible();
+  await expect(item.locator('[data-line-type="change-addition"][data-line]')).toHaveCount(0);
 });

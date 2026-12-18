@@ -34,10 +34,25 @@ type DiffLine struct {
 // ComputeLineDiff computes a line-level diff between oldContent and newContent
 // using Hirschberg's algorithm (divide-and-conquer LCS in O(n) space).
 // Each line is classified as "unchanged", "added", or "removed".
+// The algorithm's time is quadratic, so it only gets the lines between the
+// common start and the common end of the two texts.
 func ComputeLineDiff(oldContent, newContent string) []DiffEntry {
 	oldLines := SplitLines(oldContent)
 	newLines := SplitLines(newContent)
-	return hirschbergDiff(oldLines, newLines, 0, 0)
+	shorter := min(len(oldLines), len(newLines))
+	head := 0
+	for head < shorter && oldLines[head] == newLines[head] {
+		head++
+	}
+	tail := 0
+	for tail < shorter-head && oldLines[len(oldLines)-1-tail] == newLines[len(newLines)-1-tail] {
+		tail++
+	}
+	oldEnd, newEnd := len(oldLines)-tail, len(newLines)-tail
+
+	entries := allUnchanged(oldLines[:head], 0, 0)
+	entries = append(entries, hirschbergDiff(oldLines[head:oldEnd], newLines[head:newEnd], head, head)...)
+	return append(entries, allUnchanged(oldLines[oldEnd:], oldEnd, newEnd)...)
 }
 
 // hirschbergDiff computes the diff between old[0:len(old)] and new[0:len(new)]
@@ -110,6 +125,15 @@ func diffSingleOld(oldLine string, new []string, oldOff, newOff int) []DiffEntry
 	})
 	for i := matchIdx + 1; i < len(new); i++ {
 		entries = append(entries, DiffEntry{Type: "added", NewLine: newOff + i + 1, Text: new[i]})
+	}
+	return entries
+}
+
+// allUnchanged returns DiffEntry slices for lines both texts have.
+func allUnchanged(lines []string, oldOff, newOff int) []DiffEntry {
+	entries := make([]DiffEntry, len(lines))
+	for i, line := range lines {
+		entries[i] = DiffEntry{Type: "unchanged", OldLine: oldOff + i + 1, NewLine: newOff + i + 1, Text: line}
 	}
 	return entries
 }

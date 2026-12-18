@@ -8,6 +8,7 @@ type ReviewPaths struct {
 	Review      string
 	Snapshots   string
 	Attachments string
+	Viewed      string
 	ShareLock   string
 	ReviewLock  string
 }
@@ -19,6 +20,7 @@ func ReviewPathsFor(identity string) ReviewPaths {
 		Review:      filepath.Join(identity, "review.json"),
 		Snapshots:   filepath.Join(identity, "snapshots.json"),
 		Attachments: filepath.Join(identity, "attachments"),
+		Viewed:      filepath.Join(identity, "viewed"),
 		ShareLock:   filepath.Join(identity, "share.lock"),
 		ReviewLock:  filepath.Join(identity, "review.lock"),
 	}

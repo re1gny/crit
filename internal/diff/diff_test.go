@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestComputeLineDiff_BasicChanges(t *testing.T) {
@@ -32,6 +33,58 @@ func TestComputeLineDiff_BasicChanges(t *testing.T) {
 		if diff[i].NewLine != e.NewLine {
 			t.Errorf("diff[%d].NewLine = %d, want %d", i, diff[i].NewLine, e.NewLine)
 		}
+	}
+}
+
+func TestComputeLineDiff_LineNumbers(t *testing.T) {
+	tests := []struct {
+		name, old, new string
+		want           string // type:old:new per entry
+	}{
+		{"change at start", "a\nb\nc", "x\nb\nc", "removed:1:0 added:0:1 unchanged:2:2 unchanged:3:3"},
+		{"change in the middle", "a\nb\nc", "a\nx\nc", "unchanged:1:1 removed:2:0 added:0:2 unchanged:3:3"},
+		{"change at end", "a\nb\nc", "a\nb\nx", "unchanged:1:1 unchanged:2:2 removed:3:0 added:0:3"},
+		{"pure insert", "a\nc", "a\nb\nc", "unchanged:1:1 added:0:2 unchanged:2:3"},
+		{"pure delete", "a\nb\nc", "a\nc", "unchanged:1:1 removed:2:0 unchanged:3:2"},
+		{"identical", "a\nb", "a\nb", "unchanged:1:1 unchanged:2:2"},
+		{"old is a prefix of new", "a\nb", "a\nb\nc", "unchanged:1:1 unchanged:2:2 added:0:3"},
+		{"new is a prefix of old", "a\nb\nc", "a\nb", "unchanged:1:1 unchanged:2:2 removed:3:0"},
+		{"repeated lines around an insert", "a\na\nb\nb", "a\na\nx\nb\nb", "unchanged:1:1 unchanged:2:2 added:0:3 unchanged:3:4 unchanged:4:5"},
+		{"one more repeated line", "a\na", "a\na\na", "unchanged:1:1 unchanged:2:2 added:0:3"},
+		{"one less repeated line", "a\na\na", "a\na", "unchanged:1:1 unchanged:2:2 removed:3:0"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			oldLines, newLines := SplitLines(tt.old), SplitLines(tt.new)
+			var got []string
+			for _, e := range ComputeLineDiff(tt.old, tt.new) {
+				got = append(got, fmt.Sprintf("%s:%d:%d", e.Type, e.OldLine, e.NewLine))
+				if e.OldLine > 0 && oldLines[e.OldLine-1] != e.Text || e.NewLine > 0 && newLines[e.NewLine-1] != e.Text {
+					t.Errorf("entry %+v names a line with another text", e)
+				}
+			}
+			if joined := strings.Join(got, " "); joined != tt.want {
+				t.Errorf("got  %s\nwant %s", joined, tt.want)
+			}
+		})
+	}
+}
+
+// The cost must follow the size of the change, not of the file.
+func TestComputeLineDiff_SmallChangeInLargeText(t *testing.T) {
+	lines := make([]string, 60_000)
+	for i := range lines {
+		lines[i] = fmt.Sprintf("line %d", i)
+	}
+	oldContent := strings.Join(lines, "\n")
+	lines[30_000] = "changed"
+	start := time.Now()
+	entries := ComputeLineDiff(oldContent, strings.Join(lines, "\n"))
+	if took := time.Since(start); took > 2*time.Second {
+		t.Errorf("took %v", took)
+	}
+	if len(entries) != 60_001 || entries[30_000].Type != "removed" || entries[30_001].Type != "added" {
+		t.Errorf("got %d entries, want one line replaced", len(entries))
 	}
 }
 

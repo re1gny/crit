@@ -4,7 +4,18 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"github.com/tomasz-tomczyk/crit/internal/diff"
+	"github.com/tomasz-tomczyk/crit/internal/vcs"
 )
+
+// maxViewedTextBytes is the largest text saved with a viewed mark.
+const maxViewedTextBytes = 2 << 20
+
+var fileHashRE = regexp.MustCompile(`^sha256:([0-9a-f]{64})$`)
 
 // ViewedFile is the reviewer's viewed mark for one path. Viewed false records
 // an explicit untick, which is different from no entry at all: only an
@@ -31,6 +42,11 @@ type ViewedUpdate struct {
 	Auto     bool   `json:"auto"`
 	FileHash string `json:"file_hash"`
 	HeadSHA  string `json:"head_sha"`
+	// Content is the text the page was showing. Nil means it sent none,
+	// which an empty file is not.
+	Content *string `json:"content,omitempty"`
+	// Scope is the diff scope the page was showing.
+	Scope string `json:"scope,omitempty"`
 }
 
 // viewedFocusRef returns the PR revision a mark made in f applies to. A
@@ -156,6 +172,14 @@ func (s *Session) SetViewedFiles(updates []ViewedUpdate) error {
 	// writeReviewFile would see the deletion and drop this mark.
 	s.handleExternalDeletion(critPath)
 	return WithReviewWriteLock(critPath, func() error {
+		for _, u := range updates {
+			if s.hidesUncommittedEdits(focus, u) {
+				continue
+			}
+			if err := saveViewedText(critPath, u); err != nil {
+				fmt.Fprintf(os.Stderr, "Warning: could not save the viewed text of %s: %v\n", u.Path, err)
+			}
+		}
 		return s.writeReviewFile(critPath, func(cj *CritJSON) {
 			adoptLegacyViewed(cj, focus)
 			marks := viewedBucket(cj, key, true)
@@ -170,6 +194,94 @@ func (s *Session) SetViewedFiles(updates []ViewedUpdate) error {
 			}
 		})
 	})
+}
+
+// viewedTextPath returns where the text with this file hash is saved, or ""
+// for anything but a SHA-256 hash: review.json is editable from outside, so a
+// hash in it must not reach other paths.
+func viewedTextPath(critPath, hash string) string {
+	m := fileHashRE.FindStringSubmatch(hash)
+	if m == nil {
+		return ""
+	}
+	return filepath.Join(ReviewPathsFor(critPath).Viewed, m[1])
+}
+
+// hidesUncommittedEdits reports that the page showed the working tree's text
+// with a diff that leaves out its uncommitted edits. Git's branch scope ends
+// at HEAD; the other backends' covers the working copy, and a range focus has
+// no scopes.
+func (s *Session) hidesUncommittedEdits(focus Focus, u ViewedUpdate) bool {
+	if u.Scope != "branch" || u.Content == nil || focus.Kind == FocusRange || s.VCS == nil || s.VCS.Name() != "git" {
+		return false
+	}
+	committed, err := s.VCS.ReadFileAtSHA("HEAD", u.Path, s.RepoRoot)
+	return err != nil || string(committed) != *u.Content
+}
+
+// saveViewedText saves the text of an explicit tick under its hash. A text
+// that does not match the hash is not the version the mark names (another
+// diff scope, or bytes that are not valid UTF-8), so it is skipped.
+func saveViewedText(critPath string, u ViewedUpdate) error {
+	if u.Content == nil || !u.Viewed || u.Auto || len(*u.Content) > maxViewedTextBytes {
+		return nil
+	}
+	data := []byte(*u.Content)
+	target := viewedTextPath(critPath, u.FileHash)
+	if target == "" || fileHash(data) != u.FileHash {
+		return nil
+	}
+	return AtomicWriteFile(target, data, 0o600)
+}
+
+// SinceViewedDiff returns the changes made to path since the reviewer ticked
+// it viewed, and the hash of the current text they lead to. ok is false when
+// there is nothing to compare: no explicit tick, no saved text, or no current
+// file.
+func (s *Session) SinceViewedDiff(path string) (result map[string]any, ok bool, err error) {
+	marks, err := s.ViewedFiles()
+	if err != nil {
+		return nil, false, err
+	}
+	mark := marks[path]
+	textPath := viewedTextPath(s.critJSONPath(), mark.FileHash)
+	if !mark.Viewed || mark.Auto || textPath == "" {
+		return nil, false, nil
+	}
+	viewed, err := os.ReadFile(textPath)
+	if os.IsNotExist(err) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	content, hash := s.currentText(path)
+	if hash == "" {
+		return nil, false, nil
+	}
+	// The final newline would otherwise count as one more, empty line.
+	entries := diff.ComputeLineDiff(strings.TrimSuffix(string(viewed), "\n"), strings.TrimSuffix(content, "\n"))
+	hunks := diff.DiffEntriesToHunks(entries)
+	if hunks == nil {
+		hunks = []diff.DiffHunk{}
+	}
+	return map[string]any{"hunks": hunks, "file_hash": hash}, true, nil
+}
+
+// currentText returns the text the page was last given for path and its hash,
+// which is "" when there is none. A session file is not re-read from disk:
+// the page may not have the newer version yet.
+func (s *Session) currentText(path string) (content, hash string) {
+	if f := s.FileByPath(path); f != nil {
+		s.mu.RLock()
+		repoRoot := s.RepoRoot
+		s.mu.RUnlock()
+		return s.liveFileContent(path, f, vcs.FileChange{}, repoRoot)
+	}
+	live, _ := s.liveAllFileDiff(path, false)
+	content, _ = live["content"].(string)
+	hash, _ = live["file_hash"].(string)
+	return content, hash
 }
 
 // pushableViewedReview returns a review holding only the marks `crit push

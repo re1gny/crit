@@ -4,7 +4,12 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"testing"
+
+	"github.com/tomasz-tomczyk/crit/internal/diff"
+	"github.com/tomasz-tomczyk/crit/internal/vcs"
 )
 
 func viewedTestSession(t *testing.T) *Session {
@@ -378,5 +383,318 @@ func TestCleanupOnApproval_RemovesReviewWithoutPushableMarks(t *testing.T) {
 	cleanupOnApproval(true, identity, true)
 	if _, err := os.Stat(identity); !os.IsNotExist(err) {
 		t.Fatalf("review should be gone: %v", err)
+	}
+}
+
+func viewedWith(path, text string) ViewedUpdate {
+	return ViewedUpdate{Path: path, Viewed: true, FileHash: fileHash([]byte(text)), Content: &text}
+}
+
+// setSessionContent puts text in the session the way a reload does.
+func setSessionContent(s *Session, path, text string) {
+	f := s.FileByPath(path)
+	f.Content, f.FileHash = text, fileHash([]byte(text))
+}
+
+func savedViewedTexts(t *testing.T, s *Session) map[string]string {
+	t.Helper()
+	dir := ReviewPathsFor(s.critJSONPath()).Viewed
+	entries, err := os.ReadDir(dir)
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	texts := make(map[string]string)
+	for _, e := range entries {
+		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		texts[e.Name()] = string(data)
+	}
+	return texts
+}
+
+func TestSetViewedFiles_ViewedText(t *testing.T) {
+	const shown = "package main\n\nfunc shown() {}\n"
+	with := func(change func(*ViewedUpdate)) ViewedUpdate {
+		u := viewedWith("main.go", shown)
+		change(&u)
+		return u
+	}
+	tests := []struct {
+		name   string
+		update ViewedUpdate
+		saved  bool
+	}{
+		{"matching hash", viewedWith("main.go", shown), true},
+		{"empty file", viewedWith("main.go", ""), true},
+		{"at the size limit", viewedWith("main.go", strings.Repeat("a", maxViewedTextBytes)), true},
+		{"over the size limit", viewedWith("main.go", strings.Repeat("a", maxViewedTextBytes+1)), false},
+		{"hash of another text", with(func(u *ViewedUpdate) { u.FileHash = fileHash([]byte("other")) }), false},
+		{"no text", with(func(u *ViewedUpdate) { u.Content = nil }), false},
+		{"auto mark", with(func(u *ViewedUpdate) { u.Auto = true }), false},
+		{"untick", with(func(u *ViewedUpdate) { u.Viewed = false }), false},
+		{"replaced invalid bytes", with(func(u *ViewedUpdate) {
+			u.FileHash = fileHash([]byte("caf\xe9\n"))
+			text := "caf\uFFFD\n"
+			u.Content = &text
+		}), false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := viewedTestSession(t)
+			setSessionContent(s, "main.go", "package main\n\nfunc newer() {}\n")
+			if err := s.SetViewedFiles([]ViewedUpdate{tt.update}); err != nil {
+				t.Fatal(err)
+			}
+			want := map[string]string{}
+			if tt.saved {
+				want[strings.TrimPrefix(tt.update.FileHash, "sha256:")] = *tt.update.Content
+			}
+			if got := savedViewedTexts(t, s); !reflect.DeepEqual(got, want) {
+				t.Fatalf("saved %d texts, want %d", len(got), len(want))
+			}
+			mark := mustViewed(t, s)["main.go"]
+			if mark.Viewed != tt.update.Viewed || mark.FileHash != tt.update.FileHash {
+				t.Fatalf("mark not saved: %+v", mark)
+			}
+			review, err := os.ReadFile(ReviewPathsFor(s.critJSONPath()).Review)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(review), "func shown") || strings.Contains(string(review), `"content"`) {
+				t.Fatalf("text written to the review file: %s", review)
+			}
+		})
+	}
+}
+
+// jjLikeVCS is a backend whose branch scope covers the working copy.
+type jjLikeVCS struct{ *vcs.GitVCS }
+
+func (jjLikeVCS) Name() string { return "jj" }
+
+func TestSetViewedFiles_ViewedTextByScope(t *testing.T) {
+	const committed, edited = "package main\n", "package main\n\nfunc edited() {}\n"
+	tests := []struct {
+		name, scope, shown string
+		backend            vcs.VCS
+		focus              Focus
+		saved              bool
+	}{
+		{"branch scope, uncommitted edit", "branch", edited, &vcs.GitVCS{}, Focus{}, false},
+		{"branch scope, clean file", "branch", committed, &vcs.GitVCS{}, Focus{}, true},
+		{"all scope, uncommitted edit", "all", edited, &vcs.GitVCS{}, Focus{}, true},
+		{"no scope, uncommitted edit", "", edited, &vcs.GitVCS{}, Focus{}, true},
+		{"branch scope that covers the working copy", "branch", edited, jjLikeVCS{&vcs.GitVCS{}}, Focus{}, true},
+		{"range focus", "branch", edited, &vcs.GitVCS{}, Focus{Kind: FocusRange}, true},
+		{"no version control", "branch", edited, nil, Focus{}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := initTestRepo(t)
+			writeFile(t, filepath.Join(repo, "main.go"), committed)
+			gitT(t, repo, "add", "main.go")
+			gitT(t, repo, "commit", "-m", "add main")
+			s := viewedTestSession(t)
+			s.RepoRoot, s.VCS, s.Focus = repo, tt.backend, tt.focus
+
+			u := viewedWith("main.go", tt.shown)
+			u.Scope = tt.scope
+			if err := s.SetViewedFiles([]ViewedUpdate{u}); err != nil {
+				t.Fatal(err)
+			}
+			if got := len(savedViewedTexts(t, s)) == 1; got != tt.saved {
+				t.Errorf("text saved = %v, want %v", got, tt.saved)
+			}
+			if !mustViewed(t, s)["main.go"].Viewed {
+				t.Error("mark not saved")
+			}
+		})
+	}
+}
+
+func TestSetViewedFiles_TextWriteFailureKeepsMark(t *testing.T) {
+	s := viewedTestSession(t)
+	if err := s.SetViewedFiles([]ViewedUpdate{{Path: "plan.md", Viewed: true}}); err != nil {
+		t.Fatal(err)
+	}
+	// A file where the folder belongs makes every text write fail.
+	writeFile(t, ReviewPathsFor(s.critJSONPath()).Viewed, "")
+	if err := s.SetViewedFiles([]ViewedUpdate{viewedWith("main.go", "package main\n")}); err != nil {
+		t.Fatal(err)
+	}
+	if !mustViewed(t, s)["main.go"].Viewed {
+		t.Fatal("mark lost with the text")
+	}
+}
+
+func mustSinceViewed(t *testing.T, s *Session, path string) []diff.DiffHunk {
+	t.Helper()
+	got, ok, err := s.SinceViewedDiff(path)
+	if err != nil || !ok {
+		t.Fatalf("no diff: ok=%v err=%v", ok, err)
+	}
+	if got["file_hash"] != s.FileByPath(path).FileHash {
+		t.Fatalf("file_hash = %v", got["file_hash"])
+	}
+	hunks := got["hunks"].([]diff.DiffHunk)
+	if hunks == nil {
+		t.Fatal("hunks must not be nil")
+	}
+	return hunks
+}
+
+func TestSinceViewedDiff_Hunks(t *testing.T) {
+	tests := []struct {
+		name            string
+		viewed, current string
+		want            [][]string // per hunk: type and text of each line
+	}{
+		{"last line", "a\nb\n", "a\nc\n", [][]string{{"context a", "del b", "add c"}}},
+		{"crlf", "a\r\nb\r\nc\r\n", "a\r\nx\r\nc\r\n", [][]string{{"context a\r", "del b\r", "add x\r", "context c\r"}}},
+		{"final newline only", "a\nb", "a\nb\n", [][]string{}},
+		{"unchanged", "a\n", "a\n", [][]string{}},
+		{"empty viewed text", "", "a\nb\n", [][]string{{"add a", "add b"}}},
+		{"emptied file", "a\nb\n", "", [][]string{{"del a", "del b"}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := viewedTestSession(t)
+			if err := s.SetViewedFiles([]ViewedUpdate{viewedWith("main.go", tt.viewed)}); err != nil {
+				t.Fatal(err)
+			}
+			setSessionContent(s, "main.go", tt.current)
+			got := [][]string{}
+			for _, h := range mustSinceViewed(t, s, "main.go") {
+				var lines []string
+				for _, l := range h.Lines {
+					lines = append(lines, l.Type+" "+l.Content)
+				}
+				got = append(got, lines)
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("got %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestSinceViewedDiff_Unavailable(t *testing.T) {
+	text := "package main\n"
+	tests := []struct {
+		name  string
+		path  string
+		marks []ViewedUpdate
+		setup func(t *testing.T, s *Session)
+	}{
+		{name: "no mark", path: "main.go"},
+		{name: "unknown path", path: "../secret"},
+		{name: "unticked", path: "main.go", marks: []ViewedUpdate{viewedWith("main.go", text),
+			{Path: "main.go", FileHash: fileHash([]byte(text))}}},
+		{name: "auto", path: "main.go", marks: []ViewedUpdate{viewedWith("main.go", text),
+			{Path: "main.go", Viewed: true, Auto: true, FileHash: fileHash([]byte(text))}}},
+		{name: "no hash", path: "main.go", marks: []ViewedUpdate{{Path: "main.go", Viewed: true}}},
+		{name: "no saved text", path: "main.go", marks: []ViewedUpdate{viewedWith("main.go", text)},
+			setup: func(t *testing.T, s *Session) {
+				if err := os.RemoveAll(ReviewPathsFor(s.critJSONPath()).Viewed); err != nil {
+					t.Fatal(err)
+				}
+			}},
+		{name: "hash is a path", path: "main.go", marks: []ViewedUpdate{{Path: "main.go", Viewed: true, FileHash: "sha256:../../x"}},
+			setup: func(t *testing.T, s *Session) {
+				paths := ReviewPathsFor(s.critJSONPath())
+				if err := os.MkdirAll(paths.Viewed, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				writeFile(t, filepath.Join(paths.Viewed, "..", "..", "x"), text)
+			}},
+		{name: "deleted file", path: "main.go", marks: []ViewedUpdate{viewedWith("main.go", text)},
+			setup: func(t *testing.T, s *Session) {
+				f := s.FileByPath("main.go")
+				f.Status, f.Content, f.FileHash = "deleted", "", ""
+				if err := os.Remove(f.AbsPath); err != nil {
+					t.Fatal(err)
+				}
+			}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := viewedTestSession(t)
+			for _, m := range tt.marks {
+				if err := s.SetViewedFiles([]ViewedUpdate{m}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tt.setup != nil {
+				tt.setup(t, s)
+			}
+			if got, ok, err := s.SinceViewedDiff(tt.path); ok || err != nil {
+				t.Fatalf("got %v, ok=%v, err=%v", got, ok, err)
+			}
+		})
+	}
+}
+
+func TestSinceViewedDiff_ReopenedReview(t *testing.T) {
+	first := viewedTestSession(t)
+	if err := first.SetViewedFiles([]ViewedUpdate{viewedWith("main.go", "a\nb\n")}); err != nil {
+		t.Fatal(err)
+	}
+	setSessionContent(first, "main.go", "a\nc\n")
+	second := newTestSession(t)
+	second.OutputDir = first.OutputDir
+	setSessionContent(second, "main.go", "a\nc\n")
+	if first.critJSONPath() != second.critJSONPath() {
+		t.Fatalf("sessions use different reviews: %s, %s", first.critJSONPath(), second.critJSONPath())
+	}
+	want := mustSinceViewed(t, first, "main.go")
+	if got := mustSinceViewed(t, second, "main.go"); len(got) != 1 || !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+}
+
+func TestSinceViewedDiff_UsesMarkOfCurrentFocus(t *testing.T) {
+	s := viewedTestSession(t)
+	layer := func(n int) Focus {
+		return Focus{Kind: FocusRange, ChangeNumber: n, HeadSHA: "head", DiffScope: DiffScopeLayer, IsStacked: true}
+	}
+	for n, viewed := range map[int]string{7: "seven\n", 8: "eight\n"} {
+		s.Focus = layer(n)
+		if err := s.SetViewedFiles([]ViewedUpdate{viewedWith("main.go", viewed)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setSessionContent(s, "main.go", "now\n")
+	for n, viewed := range map[int]string{7: "seven", 8: "eight"} {
+		s.Focus = layer(n)
+		hunks := mustSinceViewed(t, s, "main.go")
+		if len(hunks) != 1 || hunks[0].Lines[0].Content != viewed {
+			t.Fatalf("layer %d: %+v", n, hunks)
+		}
+	}
+	s.Focus = Focus{}
+	if _, ok, err := s.SinceViewedDiff("main.go"); ok || err != nil {
+		t.Fatalf("working tree uses a layer's mark: ok=%v err=%v", ok, err)
+	}
+}
+
+func TestSinceViewedDiff_FileCreatedAfterStartup(t *testing.T) {
+	dir := newBranchChangeRepo(t)
+	s := startAllScopeSession(t)
+	if err := s.SetViewedFiles([]ViewedUpdate{viewedWith("new.go", "package sample\n")}); err != nil {
+		t.Fatal(err)
+	}
+	current := "package other\n"
+	writeFile(t, filepath.Join(dir, "new.go"), current)
+	if s.FileByPath("new.go") != nil {
+		t.Fatal("new.go must not be in the session")
+	}
+	got, ok, err := s.SinceViewedDiff("new.go")
+	if err != nil || !ok {
+		t.Fatalf("no diff: ok=%v err=%v", ok, err)
+	}
+	if got["file_hash"] != fileHash([]byte(current)) || len(got["hunks"].([]diff.DiffHunk)) != 1 {
+		t.Fatalf("got %+v", got)
 	}
 }
