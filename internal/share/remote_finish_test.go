@@ -9,12 +9,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/tomasz-tomczyk/crit/internal/clicmd"
+	"github.com/tomasz-tomczyk/crit/internal/daemon"
 	"github.com/tomasz-tomczyk/crit/internal/review"
 	"github.com/tomasz-tomczyk/crit/internal/session"
 	"github.com/tomasz-tomczyk/crit/internal/testutil"
@@ -463,6 +465,57 @@ func TestRemoteWait_PrintsFinishPrompt(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("prompt is missing %q:\n%s", want, out)
 		}
+	}
+}
+
+func TestRemoteWait_CleanupCmdDeletesThePulledReview(t *testing.T) {
+	home := t.TempDir()
+	testutil.SetHome(t, home)
+	testutil.WriteFile(t, filepath.Join(home, ".crit.config.json"), `{"prompts":{"on_finish_approved":"inline:[{{.cleanup_cmd}}]"}}`)
+	const key = "aaaaaaaaaaaa"
+	web := &fakeWeb{
+		comments:  []WebComment{{ID: "srv-c1", Body: "rename this", FilePath: "plan.md", StartLine: 1, EndLine: 1, Scope: "line", ReviewRound: 1}},
+		responses: []WebResponse{{ID: "srv-r1", ReviewRound: 1, State: "approved", Author: "Ana", CommentIDs: []string{"srv-c1"}, SubmittedAt: "2026-03-01T10:00:00Z"}},
+		status:    ReviewStatus{ReviewRound: 1, ResponsesInRound: []StatusResponse{webStatusEntry("srv-r1", "approved", "Ana")}},
+	}
+	ts := web.serve(t)
+	critPath, err := daemon.ReviewFilePath(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := session.SaveCritJSON(critPath, session.CritJSON{
+		ShareURL: ts.URL + "/r/tok", ShareBaseURL: ts.URL,
+		Files: map[string]session.CritJSONFile{"plan.md": {}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	rw := remoteWait{critPath: critPath}
+	rw.target.URL = ts.URL
+	out, err := captureStdout(t, rw.run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rest, _ := strings.Cut(out, "[crit cleanup "+key+" --if-match ")
+	fingerprint, _, ok := strings.Cut(rest, "]")
+	if !ok {
+		t.Fatalf("no cleanup command in %q", out)
+	}
+
+	cj, err := review.LoadCritJSON(critPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	testutil.WriteFile(t, filepath.Join(home, ".crit.config.json"), `{"cleanup_on_approve": false}`)
+	if ctx := remoteFinishContext(critPath, cj, webStatusEntry("srv-r1", "approved", "Ana"), ""); ctx.CleanupCmd != "" || !ctx.HasRemarks || ctx.ReviewID != key {
+		t.Errorf("with cleanup_on_approve off: cleanup_cmd %q, has_remarks %v, review_id %q", ctx.CleanupCmd, ctx.HasRemarks, ctx.ReviewID)
+	}
+
+	if err := session.CleanupApprovedReview(key, fingerprint); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(critPath); !os.IsNotExist(err) {
+		t.Errorf("review still there: %v", err)
 	}
 }
 

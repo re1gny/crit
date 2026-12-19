@@ -408,7 +408,7 @@ func TestRunReviewClient_QuietSuppressesSessionSummary(t *testing.T) {
 	defer func() { os.Stdout = oldOut }()
 
 	stderr := captureStderr(t, func() {
-		if !RunReviewClient(entry, "", true) {
+		if approved, _ := RunReviewClient(entry, "", true); !approved {
 			t.Fatal("expected approved")
 		}
 	})
@@ -429,8 +429,9 @@ func TestRunReviewClient_PrintsSessionSummaryWhenNotQuiet(t *testing.T) {
 		case "/api/review-cycle":
 			w.WriteHeader(http.StatusOK)
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"approved": true,
-				"prompt":   "done",
+				"approved":    true,
+				"keep_review": true,
+				"prompt":      "done",
 				"stats": map[string]int{
 					"duration_seconds":   12,
 					"files_reviewed":     2,
@@ -455,8 +456,8 @@ func TestRunReviewClient_PrintsSessionSummaryWhenNotQuiet(t *testing.T) {
 	defer func() { os.Stdout = oldOut }()
 
 	stderr := captureStderr(t, func() {
-		if !RunReviewClient(entry, "", false) {
-			t.Fatal("expected approved")
+		if approved, deferred := RunReviewClient(entry, "", false); !approved || !deferred {
+			t.Fatalf("approved, keepReview = %v, %v; want both", approved, deferred)
 		}
 	})
 	if !strings.Contains(stderr, "Session:") {

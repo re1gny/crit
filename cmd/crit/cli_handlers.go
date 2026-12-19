@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+
 	"github.com/tomasz-tomczyk/crit/internal/auth"
 	"github.com/tomasz-tomczyk/crit/internal/clicmd"
 	"github.com/tomasz-tomczyk/crit/internal/comment"
@@ -30,6 +32,8 @@ func runStatus(args []string)    { clicmd.Exit(session.RunStatus(args)) }
 func runCleanup(args []string)   { clicmd.Exit(review.RunCleanup(args)) }
 func runPR(args []string)        { clicmd.Exit(forge.RunChange(forge.GitHub, args)) }
 func runMR(args []string)        { clicmd.Exit(forge.RunChange(forge.GitLab, args)) }
+
+func runReviewRulesHook(_ []string) { session.RunReviewRulesHook(os.Stdin, os.Stdout) }
 
 // runMigrateXDG is transitional (GitHub issue #1227).
 func runMigrateXDG(args []string) { clicmd.Exit(migrate.RunMigrateXDG(args)) }

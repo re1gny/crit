@@ -692,6 +692,23 @@ func DaemonHasBrowser(s SessionEntry) bool {
 	return *result.BrowserClients
 }
 
+// HasReviewClient reports whether an agent is waiting on the daemon for the
+// reviewer to finish. A daemon that does not say counts as waited on.
+func HasReviewClient(s SessionEntry) bool {
+	resp, err := browserClient.Get(s.ConnURL() + "/api/health")
+	if err != nil {
+		return true
+	}
+	defer resp.Body.Close()
+	var health struct {
+		ReviewClients *int `json:"review_clients"`
+	}
+	if json.NewDecoder(resp.Body).Decode(&health) != nil || health.ReviewClients == nil {
+		return true
+	}
+	return *health.ReviewClients > 0
+}
+
 // acquireSessionLock tries to acquire a file-based lock for a session key using flock().
 // Returns the lock file handle on success. The caller must call releaseSessionLock.
 // flock is automatically released when the process dies, preventing stale locks.

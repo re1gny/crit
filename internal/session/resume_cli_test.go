@@ -2,6 +2,7 @@ package session
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -193,7 +194,7 @@ func TestResumableReview_RunningStaysSelectableWithoutItsDirectory(t *testing.T)
 }
 
 func TestParseResumeArgs(t *testing.T) {
-	listOnly, id, passthrough, err := parseResumeArgs([]string{"839f3b4cd5d6", "--no-open"})
+	listOnly, _, id, passthrough, err := parseResumeArgs([]string{"839f3b4cd5d6", "--no-open"})
 	if err != nil {
 		t.Fatalf("parseResumeArgs: %v", err)
 	}
@@ -207,21 +208,86 @@ func TestParseResumeArgs(t *testing.T) {
 		t.Errorf("passthrough = %v, want unrecognized flags forwarded", passthrough)
 	}
 
-	if listOnly, _, _, err := parseResumeArgs([]string{"-l"}); err != nil || !listOnly {
+	if listOnly, _, _, _, err := parseResumeArgs([]string{"-l"}); err != nil || !listOnly {
 		t.Errorf("parseResumeArgs(-l) = %v, %v; want listOnly", listOnly, err)
 	}
 }
 
 func TestParseResumeArgs_RejectsTwoSessionIDs(t *testing.T) {
-	if _, _, _, err := parseResumeArgs([]string{"839f3b4cd5d6", "aaaaaaaaaaaa"}); err == nil {
+	if _, _, _, _, err := parseResumeArgs([]string{"839f3b4cd5d6", "aaaaaaaaaaaa"}); err == nil {
 		t.Fatal("expected an error for two session IDs")
 	}
 }
 
 // --list with an ID would otherwise silently resume instead of listing.
 func TestParseResumeArgs_RejectsListWithSessionID(t *testing.T) {
-	if _, _, _, err := parseResumeArgs([]string{"--list", "839f3b4cd5d6"}); err == nil {
+	if _, _, _, _, err := parseResumeArgs([]string{"--list", "839f3b4cd5d6"}); err == nil {
 		t.Fatal("expected an error for --list combined with a session ID")
+	}
+}
+
+func TestParseResumeArgs_JSONNeedsList(t *testing.T) {
+	if _, _, _, _, err := parseResumeArgs([]string{"--json"}); err == nil {
+		t.Fatal("expected an error for --json without --list")
+	}
+	if _, jsonOutput, _, _, err := parseResumeArgs([]string{"--list", "--json"}); err != nil || !jsonOutput {
+		t.Errorf("parseResumeArgs(--list --json) = %v, %v; want jsonOutput", jsonOutput, err)
+	}
+}
+
+func TestPrintResumableReviewsJSON(t *testing.T) {
+	testutil.SetHome(t, t.TempDir())
+	project := testutil.InitTestRepo(t)
+	testutil.WriteFile(t, filepath.Join(project, ".crit.config.json"), `{"cleanup_on_approve": false}`)
+	approved := approvedReview("2026-03-01T10:00:00Z")
+	approved.CWD = t.TempDir()
+	kept := approved
+	kept.CWD = project
+	dir := seedReview(t, "aaaaaaaaaaaa", approved)
+	seedReview(t, "bbbbbbbbbbbb", CritJSON{Branch: "open", UpdatedAt: "2026-01-01T00:00:00Z"})
+	seedReview(t, "cccccccccccc", kept)
+
+	reviews, err := listResumableReviews()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := printResumableReviewsJSON(&out, reviews); err != nil {
+		t.Fatal(err)
+	}
+	type item struct {
+		ID         string   `json:"id"`
+		ReviewPath string   `json:"review_path"`
+		Approved   bool     `json:"approved"`
+		CommentIDs []string `json:"comment_ids"`
+		CleanupCmd string   `json:"cleanup_cmd"`
+	}
+	var got []item
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatalf("%v in %s", err, out.String())
+	}
+	byID := map[string]item{}
+	for _, r := range got {
+		byID[r.ID] = r
+	}
+	if r := byID["aaaaaaaaaaaa"]; r.ReviewPath != dir || !r.Approved || len(r.CommentIDs) != 1 || r.CleanupCmd == "" {
+		t.Errorf("approved review = %+v", r)
+	}
+	if r := byID["bbbbbbbbbbbb"]; r.Approved || r.CleanupCmd != "" {
+		t.Errorf("review that is not approved = %+v", r)
+	}
+	if r := byID["cccccccccccc"]; !r.Approved || r.CleanupCmd != "" {
+		t.Errorf("review of a project with cleanup_on_approve off = %+v", r)
+	}
+}
+
+func TestCleanupOnApproveIn_RemovedFolderUsesTheCurrentProject(t *testing.T) {
+	testutil.SetHome(t, t.TempDir())
+	project := testutil.InitTestRepo(t)
+	testutil.WriteFile(t, filepath.Join(project, ".crit.config.json"), `{"cleanup_on_approve": false}`)
+	t.Chdir(project)
+	if cleanupOnApproveIn(filepath.Join(project, "removed")) {
+		t.Error("the current project's cleanup_on_approve: false was ignored")
 	}
 }
 

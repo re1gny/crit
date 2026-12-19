@@ -30,9 +30,21 @@ type Context struct {
 	Summary string
 	// Responder names whoever submitted a response on crit-web when that
 	// response, not a local Finish, ended the wait. Empty for a local Finish.
-	Responder           string
+	Responder string
+	// ReviewID is what `crit resume` and `crit cleanup` know the review by.
+	// Empty for plan and --output reviews, which they do not look for.
+	ReviewID string
+	// HasRemarks is set when the review has comments or summaries that no
+	// earlier approval covered.
+	HasRemarks bool
+	// CleanupCmd deletes this approved review in place of cleanup_on_approve.
+	// Empty when that setting is off or there are no remarks to keep it for.
+	CleanupCmd          string
 	InternalSessionMode string // files | git | plan — for default action builders
 	PlanHook            string // plan_mode | codex when a plan hook waits on the review
+	// stockPrompt is the rendered built-in prompt, for templates that add to
+	// it instead of copying it.
+	stockPrompt string
 }
 
 // TemplateData returns a map with snake_case keys for text/template.
@@ -54,6 +66,10 @@ func (c Context) TemplateData() map[string]any {
 		"state":                    c.State,
 		"summary":                  c.Summary,
 		"responder":                c.Responder,
+		"review_id":                c.ReviewID,
+		"has_remarks":              c.HasRemarks,
+		"cleanup_cmd":              c.CleanupCmd,
+		"stock_prompt":             c.stockPrompt,
 		"internal_session_mode":    c.InternalSessionMode,
 		"session_stats":            nil,
 		"plan_hook":                c.PlanHook,

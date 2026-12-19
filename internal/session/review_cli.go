@@ -110,8 +110,8 @@ func RunReview(args []string) error {
 		installDaemonSignalHandler(entry)
 	}
 
-	approved := runReviewClientForReview(entry, key, sc.Quiet)
-	stopDaemonOnApproval(approved, entry, key, config.LoadProjectConfig(cwd).CleanupOnApproveEnabled())
+	approved, keepReview := runReviewClientForReview(entry, key, sc.Quiet)
+	stopDaemonOnApproval(approved, entry, key, !keepReview && config.LoadProjectConfig(cwd).CleanupOnApproveEnabled())
 	return nil
 }
 

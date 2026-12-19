@@ -2735,6 +2735,10 @@ func (s *Server) finishPayload(finish prompt.FinishResult, decision finishDecisi
 		"stats":        stats,
 		"prompt_meta":  finish.Meta,
 	}
+	// The waiting client may run in another directory and read another config.
+	if finish.CleanupDeferred || !s.cleanupOnApprove() {
+		payload["keep_review"] = true
+	}
 	if ms, enabled := s.cfg.CloseOnApproveAfterMsEnabled(); enabled {
 		payload["close_on_approve_after_ms"] = ms
 	}
@@ -2911,6 +2915,7 @@ func (s *Server) handleReviewCycle(w http.ResponseWriter, r *http.Request) {
 					PromptMeta            *prompt.Meta            `json:"prompt_meta"`
 					NextCommand           string                  `json:"next_command"`
 					CloseOnApproveAfterMs *int                    `json:"close_on_approve_after_ms"`
+					KeepReview            bool                    `json:"keep_review"`
 				}
 				json.Unmarshal([]byte(event.Content), &finishData)
 				nextCommand := finishData.NextCommand
@@ -2930,6 +2935,9 @@ func (s *Server) handleReviewCycle(w http.ResponseWriter, r *http.Request) {
 				}
 				if finishData.CloseOnApproveAfterMs != nil {
 					cycleResp["close_on_approve_after_ms"] = *finishData.CloseOnApproveAfterMs
+				}
+				if finishData.KeepReview {
+					cycleResp["keep_review"] = true
 				}
 				writeJSON(w, cycleResp)
 				return

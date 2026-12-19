@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	integrationassets "github.com/tomasz-tomczyk/crit/integrations"
 	"github.com/tomasz-tomczyk/crit/internal/prompt"
 	"github.com/tomasz-tomczyk/crit/internal/testutil"
 )
@@ -448,5 +449,73 @@ func TestRenderFinish_StockApprovedStates(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestRenderFinish_StockPrompt(t *testing.T) {
+	for _, mode := range []string{"files", "diff", "story"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := prompt.Context{Approved: true, Mode: mode, Summary: "ship it"}
+			stock := prompt.RenderFinish(nil, nil, "", "", false, ctx)
+			key := "on_finish_approved:" + mode
+			custom := prompt.RenderFinish(map[string]string{key: "inline:{{.stock_prompt}} Then run the checks."}, nil, "", "", false, ctx)
+			if custom.Problem != nil {
+				t.Fatal(custom.Problem)
+			}
+			if want := stock.Prompt + " Then run the checks."; custom.Prompt != want {
+				t.Errorf("prompt = %q, want %q", custom.Prompt, want)
+			}
+		})
+	}
+}
+
+func TestRenderFinish_CleanupDeferredWhenThePromptShowsTheCommand(t *testing.T) {
+	const cmd = "crit cleanup aaaaaaaaaaaa --if-match 0123456789ab"
+	const withCmd = "inline:Done.{{if .cleanup_cmd}} Delete it with {{.cleanup_cmd}}{{end}}"
+	tests := []struct {
+		name, template, cmd string
+		want                bool
+	}{
+		{"stock prompt", "", cmd, false},
+		{"template without the command", "inline:Done.", cmd, false},
+		{"template with the command", withCmd, cmd, true},
+		{"nothing to clean up", withCmd, "", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := prompt.RenderFinish(map[string]string{"on_finish_approved": tt.template}, nil, "", "", false,
+				prompt.Context{Approved: true, Mode: "diff", CleanupCmd: tt.cmd})
+			if got.Problem != nil {
+				t.Fatal(got.Problem)
+			}
+			if got.CleanupDeferred != tt.want {
+				t.Errorf("CleanupDeferred = %v, want %v for %q", got.CleanupDeferred, tt.want, got.Prompt)
+			}
+		})
+	}
+}
+
+func TestReviewRulesExampleIsValid(t *testing.T) {
+	for _, name := range []string{"on_finish_approved.md", "on_finish_approved.story.md"} {
+		text, err := integrationassets.FS.ReadFile("integrations/prompts/examples/review-rules/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		global := map[string]string{"on_finish_approved": "inline:" + string(text)}
+		if problems := prompt.Check(global, nil, "", "", "diff", false); len(problems) > 0 {
+			t.Errorf("%s: %v", name, problems)
+		}
+		ctx := prompt.Context{Approved: true, Mode: "diff", ReviewPath: "/r/aaaaaaaaaaaa"}
+		if got := prompt.RenderFinish(global, nil, "", "", false, ctx); strings.Contains(got.Prompt, "review-rules") {
+			t.Errorf("%s starts the skill with nothing to process: %q", name, got.Prompt)
+		}
+		ctx.ReviewID, ctx.HasRemarks = "aaaaaaaaaaaa", true
+		if got := prompt.RenderFinish(global, nil, "", "", false, ctx); got.CleanupDeferred || !strings.Contains(got.Prompt, "`review-rules` skill for review aaaaaaaaaaaa") || strings.Contains(got.Prompt, "crit cleanup") {
+			t.Errorf("%s with cleanup_on_approve off = %+v, want the skill and no deletion", name, got)
+		}
+		ctx.CleanupCmd = "crit cleanup aaaaaaaaaaaa --if-match 0123456789ab"
+		if got := prompt.RenderFinish(global, nil, "", "", false, ctx); !got.CleanupDeferred || !strings.Contains(got.Prompt, "review-rules") {
+			t.Errorf("%s = %+v, want the skill and the cleanup command", name, got)
+		}
 	}
 }

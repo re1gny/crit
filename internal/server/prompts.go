@@ -15,6 +15,7 @@ import (
 	"github.com/tomasz-tomczyk/crit/internal/config"
 	"github.com/tomasz-tomczyk/crit/internal/hooks"
 	"github.com/tomasz-tomczyk/crit/internal/prompt"
+	"github.com/tomasz-tomczyk/crit/internal/review"
 	"github.com/tomasz-tomczyk/crit/internal/session"
 )
 
@@ -48,7 +49,11 @@ func (s *Server) checkFinishPrompts(sess *Session) []prompt.Problem {
 func (s *Server) renderFinishPrompt(w http.ResponseWriter, sess *Session, decision finishDecision, stats map[string]any) (prompt.FinishResult, bool) {
 	finish, err := s.renderFinish(sess, decision, stats)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusForbidden)
+		status := http.StatusInternalServerError
+		if errors.Is(err, errPromptTrustRequired) {
+			status = http.StatusForbidden
+		}
+		http.Error(w, err.Error(), status)
 		return prompt.FinishResult{}, false
 	}
 	if finish.Problem != nil {
@@ -65,6 +70,9 @@ var errPromptTrustRequired = errors.New("project prompt trust required")
 // FinishResult.Problem; untrusted project prompts are an error.
 func (s *Server) renderFinish(sess *Session, decision finishDecision, stats map[string]any) (prompt.FinishResult, error) {
 	ctx := s.buildPromptContext(sess, decision, stats)
+	if err := s.addStoredReview(&ctx, sess, decision); err != nil {
+		return prompt.FinishResult{}, err
+	}
 	// Recheck the trust hash after flushing the review in case a project
 	// prompt changed while the request was waiting for the write.
 	globalPrompts, projectPrompts, trust := s.loadPromptConfig()
@@ -110,6 +118,32 @@ func (s *Server) buildPromptContext(sess *Session, decision finishDecision, stat
 	}
 	ctx.SessionStats = promptStats(stats)
 	return ctx
+}
+
+// addStoredReview describes the review as it will be once the response being
+// submitted is recorded: the prompt is rendered first, so that a broken
+// template leaves the review open.
+func (s *Server) addStoredReview(ctx *prompt.Context, sess *Session, decision finishDecision) error {
+	cj, err := review.LoadCritJSON(sess.CritJSONPath())
+	if err != nil {
+		return err
+	}
+	// A response from crit-web is already in the file.
+	if decision.Responder == "" {
+		cj.ReviewRound = sess.GetReviewRound()
+		cj.Responses = append(cj.Responses, session.Response{
+			State:       decision.State,
+			Body:        decision.Summary,
+			SubmittedAt: time.Now().UTC().Format(time.RFC3339),
+		})
+	}
+	stored := session.DescribeStoredReview(sess.CritJSONPath(), cj, decision.approved(), s.cleanupOnApprove())
+	ctx.ReviewID, ctx.HasRemarks, ctx.CleanupCmd = stored.ID, stored.HasRemarks(), stored.CleanupCmd
+	return nil
+}
+
+func (s *Server) cleanupOnApprove() bool {
+	return config.LoadConfigForCommands(s.projectDir).CleanupOnApproveEnabled()
 }
 
 func promptStats(stats map[string]any) *prompt.SessionStats {

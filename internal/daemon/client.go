@@ -22,10 +22,11 @@ func (e *daemonInitializationError) Error() string {
 }
 
 // RunReviewClient connects to a running daemon, blocks until the user finishes
-// reviewing, prints feedback to stdout, and returns whether the review was approved.
+// reviewing, prints feedback to stdout, and returns whether the review was approved
+// and whether the prompt left deleting it to the agent (see prompt.FinishResult).
 // When quiet is true, the optional session summary on stderr is omitted; the
 // approved line and finish prompt are always printed (agent contract).
-func RunReviewClient(entry SessionEntry, sessionKey string, quiet bool) (approved bool) {
+func RunReviewClient(entry SessionEntry, sessionKey string, quiet bool) (approved, keepReview bool) {
 	client := &http.Client{Timeout: 24 * time.Hour}
 
 	statusCode, body, err := waitForDaemonReady(client, entry.Host, entry.Port, sessionKey, entry.StartedAt)
@@ -54,6 +55,7 @@ func RunReviewClient(entry SessionEntry, sessionKey string, quiet bool) (approve
 
 	var result struct {
 		Approved    bool   `json:"approved"`
+		KeepReview  bool   `json:"keep_review"`
 		Prompt      string `json:"prompt"`
 		NextCommand string `json:"next_command"`
 		Stats       *struct {
@@ -74,7 +76,7 @@ func RunReviewClient(entry SessionEntry, sessionKey string, quiet bool) (approve
 	if !quiet && result.Approved && result.Stats != nil {
 		printSessionSummary(result.Stats)
 	}
-	return result.Approved
+	return result.Approved, result.KeepReview
 }
 
 // RunReviewClientRaw is like RunReviewClient but returns (approved, prompt)

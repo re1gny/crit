@@ -18,4 +18,5 @@ The build replaces any packaged crit: the `crit` command runs it, and Claude Cod
 
 1. To take upstream changes into a fork: `git fetch upstream && git merge upstream/main`.
 2. `make build VERSION=$(git describe --tags | sed 's/^v//')`, then `install -m 755 crit ~/.local/bin/crit` (or another PATH directory that comes before any other crit), then `crit stop --all`: a running daemon keeps serving the build that started it.
-3. `git push origin main`, then `claude plugin update crit@crit`: the plugin is read from the pushed branch.
+3. If `integrations/claude-code/` changed, bump `version` in its `.claude-plugin/plugin.json` and run `go generate ./...`: Claude Code keeps an installed plugin until its version changes.
+4. `git push origin main`, then `claude plugin update crit@crit`: the plugin is read from the pushed branch.

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 )
 
 // VCS abstracts version control operations so crit can support multiple backends
@@ -287,4 +288,19 @@ func hasGitSLDir() bool {
 		dir = parent
 	}
 	return false
+}
+
+// RepoRootIn returns the root of the git, jj or Sapling repository holding
+// dir, or "" when dir is in none.
+func RepoRootIn(dir string) string {
+	if out, err := RunGitInDir(dir, "rev-parse", "--show-toplevel"); err == nil {
+		return strings.TrimSpace(out)
+	}
+	if out, err := JJCommandInDir(dir, "root"); err == nil {
+		return strings.TrimSpace(out)
+	}
+	if out, err := SLCommandInDir(dir, "root"); err == nil {
+		return strings.TrimSpace(out)
+	}
+	return ""
 }

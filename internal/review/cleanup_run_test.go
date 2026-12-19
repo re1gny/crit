@@ -5,10 +5,12 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/tomasz-tomczyk/crit/internal/clicmd"
+	"github.com/tomasz-tomczyk/crit/internal/daemon"
 	"github.com/tomasz-tomczyk/crit/internal/session"
 	"github.com/tomasz-tomczyk/crit/internal/testutil"
 )
@@ -56,6 +58,41 @@ func TestRunCleanup_NegativeDays(t *testing.T) {
 func TestRunCleanup_UnknownFlag(t *testing.T) {
 	if err := RunCleanup([]string{"--bogus"}); err == nil {
 		t.Fatal("RunCleanup with unknown flag = nil, want error")
+	}
+}
+
+func TestRunCleanup_OneReview(t *testing.T) {
+	testutil.SetHome(t, t.TempDir())
+	const key = "aaaaaaaaaaaa"
+	dir, err := daemon.ReviewFilePath(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cj := session.CritJSON{
+		ReviewRound: 1,
+		Responses:   []session.Response{{ID: "resp_ok", State: session.ResponseApproved, Body: "ship it", ReviewRound: 1, SubmittedAt: "2026-03-01T10:00:00Z"}},
+	}
+	if err := session.SaveCritJSON(dir, cj); err != nil {
+		t.Fatal(err)
+	}
+	args := strings.Fields(strings.TrimPrefix(session.DescribeStoredReview(dir, cj, true, true).CleanupCmd, "crit cleanup "))
+	if len(args) != 3 {
+		t.Fatalf("cleanup arguments = %q", args)
+	}
+
+	for _, bad := range [][]string{args[:1], args[:2], args[1:], append([]string{key}, args...), {key, "--if-match", "000000000000"}} {
+		if err := RunCleanup(bad); err == nil {
+			t.Errorf("RunCleanup(%v) = nil, want an error", bad)
+		}
+	}
+	if _, err := os.Stat(dir); err != nil {
+		t.Fatalf("a refused cleanup removed the review: %v", err)
+	}
+	if err := RunCleanup(args); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Errorf("review still there: %v", err)
 	}
 }
 

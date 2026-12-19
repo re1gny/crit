@@ -100,8 +100,6 @@ If the user agrees, merge it into the existing file; do not overwrite other sett
 
 When `crit` completes, read **stdout** and follow its instructions. Check **stderr** for `approved: true` or `approved: false`.
 
-If the finish prompt says the review is approved / `"approved": true`, tell the user no changes were requested and stop.
-
 <important if="a comment has a quote, anchor, or drifted field">
 - `quote`: the specific text the reviewer selected — focus your changes on the quoted text rather than the entire line range
 - `anchor`: use it to locate the current position of the content; line numbers may be stale after edits

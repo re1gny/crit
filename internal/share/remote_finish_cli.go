@@ -18,6 +18,7 @@ import (
 	"github.com/tomasz-tomczyk/crit/internal/prompt"
 	"github.com/tomasz-tomczyk/crit/internal/review"
 	"github.com/tomasz-tomczyk/crit/internal/session"
+	"github.com/tomasz-tomczyk/crit/internal/vcs"
 )
 
 // waitFlags are the remote-finish flags of `crit fetch` and `crit share`.
@@ -170,7 +171,7 @@ func (rw remoteWait) printFinish(out io.Writer, cj session.CritJSON, got StatusR
 // daemon does.
 func renderRemoteFinish(ctx prompt.Context) prompt.FinishResult {
 	projectDir, _ := os.Getwd()
-	if root := repoRootIn(projectDir); root != "" {
+	if root := vcs.RepoRootIn(projectDir); root != "" {
 		projectDir = root
 	}
 	homeDir, _ := os.UserHomeDir()
@@ -206,6 +207,8 @@ func remoteFinishContext(critPath string, cj session.CritJSON, got StatusRespons
 		Responder:           got.Responder(),
 		InternalSessionMode: "files",
 	}
+	stored := session.DescribeStoredReview(critPath, cj, ctx.Approved, config.LoadCurrentConfigOrGlobal().CleanupOnApproveEnabled())
+	ctx.ReviewID, ctx.HasRemarks, ctx.CleanupCmd = stored.ID, stored.HasRemarks(), stored.CleanupCmd
 	if isPlanReviewPath(critPath) {
 		ctx.InternalSessionMode = "plan"
 	}

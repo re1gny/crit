@@ -12,9 +12,11 @@ import (
 	"time"
 
 	"github.com/tomasz-tomczyk/crit/internal/clicmd"
+	"github.com/tomasz-tomczyk/crit/internal/config"
 	"github.com/tomasz-tomczyk/crit/internal/daemon"
 	"github.com/tomasz-tomczyk/crit/internal/picker"
 
+	"github.com/tomasz-tomczyk/crit/internal/vcs"
 	"golang.org/x/term"
 )
 
@@ -34,6 +36,7 @@ var (
 // whether or not a daemon is still serving it.
 type resumableReview struct {
 	key        string
+	path       string
 	cwd        string
 	branch     string
 	cliArgs    []string
@@ -42,12 +45,13 @@ type resumableReview struct {
 	unresolved int
 	updatedAt  time.Time
 	running    bool
+	review     CritJSON
 }
 
 // RunResume lists stored reviews and hands the chosen one to RunReview, which
 // connects to its daemon or restarts it.
 func RunResume(args []string) error {
-	listOnly, id, passthrough, err := parseResumeArgs(args)
+	listOnly, jsonOutput, id, passthrough, err := parseResumeArgs(args)
 	if err != nil {
 		return err
 	}
@@ -58,6 +62,9 @@ func RunResume(args []string) error {
 	reviews, err := listResumableReviews()
 	if err != nil {
 		return err
+	}
+	if jsonOutput {
+		return printResumableReviewsJSON(os.Stdout, reviews)
 	}
 	if len(reviews) == 0 {
 		fmt.Println("No reviews to resume. Run crit in a repository to start one.")
@@ -86,14 +93,16 @@ func RunResume(args []string) error {
 
 // parseResumeArgs splits out the flags resume handles itself. Everything else
 // is forwarded to RunReview, so `crit resume --no-open` works.
-func parseResumeArgs(args []string) (listOnly bool, id string, passthrough []string, err error) {
+func parseResumeArgs(args []string) (listOnly, jsonOutput bool, id string, passthrough []string, err error) {
 	for _, arg := range args {
 		switch {
 		case arg == "--list" || arg == "-l":
 			listOnly = true
+		case arg == "--json":
+			jsonOutput = true
 		case daemon.ValidSessionKey(arg):
 			if id != "" {
-				return false, "", nil, clicmd.Usage("crit resume accepts at most one session ID")
+				return false, false, "", nil, clicmd.Usage("crit resume accepts at most one session ID")
 			}
 			id = arg
 		default:
@@ -101,9 +110,12 @@ func parseResumeArgs(args []string) (listOnly bool, id string, passthrough []str
 		}
 	}
 	if listOnly && id != "" {
-		return false, "", nil, clicmd.Usage("crit resume --list does not take a session ID")
+		return false, false, "", nil, clicmd.Usage("crit resume --list does not take a session ID")
 	}
-	return listOnly, id, passthrough, nil
+	if jsonOutput && !listOnly {
+		return false, false, "", nil, clicmd.Usage("crit resume --json needs --list")
+	}
+	return listOnly, jsonOutput, id, passthrough, nil
 }
 
 // listResumableReviews reads every review folder under the reviews directory
@@ -176,12 +188,14 @@ func readResumableReview(folder, key string) (resumableReview, bool) {
 	unresolved, _ := countComments(cj)
 	review := resumableReview{
 		key:        key,
+		path:       folder,
 		cwd:        cj.CWD,
 		branch:     cj.Branch,
 		cliArgs:    cj.CliArgs,
 		reviewType: cj.ReviewType,
 		origin:     cj.Origin,
 		unresolved: unresolved,
+		review:     cj,
 	}
 	if t, err := time.Parse(time.RFC3339, cj.UpdatedAt); err == nil {
 		review.updatedAt = t
@@ -262,6 +276,52 @@ func printResumableReviews(w io.Writer, reviews []resumableReview) {
 		fmt.Fprintf(w, "    %s\n", detail)
 	}
 	fmt.Fprintln(w, "\nResume one with: crit resume <id>")
+}
+
+// printResumableReviewsJSON prints the list for agents that process reviews
+// after they were approved.
+func printResumableReviewsJSON(w io.Writer, reviews []resumableReview) error {
+	type item struct {
+		ID         string   `json:"id"`
+		ReviewPath string   `json:"review_path"`
+		CWD        string   `json:"cwd"`
+		Branch     string   `json:"branch"`
+		Approved   bool     `json:"approved"`
+		CommentIDs []string `json:"comment_ids"`
+		Summaries  []string `json:"summaries"`
+		CleanupCmd string   `json:"cleanup_cmd,omitempty"`
+	}
+	items := make([]item, len(reviews))
+	for i, r := range reviews {
+		approved := isApproved(r.review)
+		stored := DescribeStoredReview(r.path, r.review, approved, cleanupOnApproveIn(r.cwd))
+		items[i] = item{
+			ID:         r.key,
+			ReviewPath: r.path,
+			CWD:        r.cwd,
+			Branch:     r.branch,
+			Approved:   approved,
+			CommentIDs: stored.CommentIDs,
+			Summaries:  stored.Summaries,
+			CleanupCmd: stored.CleanupCmd,
+		}
+	}
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	return enc.Encode(items)
+}
+
+// cleanupOnApproveIn reads the setting of the project in dir, or of the
+// current project when dir is gone, as a removed worktree is.
+func cleanupOnApproveIn(dir string) bool {
+	if _, err := os.Stat(dir); err != nil {
+		return config.LoadCurrentConfigOrGlobal().CleanupOnApproveEnabled()
+	}
+	if root := vcs.RepoRootIn(dir); root != "" {
+		dir = root
+	}
+	return config.LoadConfigForCommands(dir).CleanupOnApproveEnabled()
 }
 
 // displayPath shortens a home-relative path to ~/… and names the directory a

@@ -89,7 +89,7 @@ Config keys use `:` for mode suffixes; filenames use `.` instead (e.g. `on_finis
 | [`integrations/prompts/on_finish_unresolved.md`](../integrations/prompts/on_finish_unresolved.md) | Stock unresolved finish (count, embedded comments, actions, reconnect) |
 | [`integrations/prompts/on_finish_unresolved.story.md`](../integrations/prompts/on_finish_unresolved.story.md) | Stock story-mode unresolved finish with instructions to edit source files, not saved story JSON |
 | [`integrations/prompts/on_story_generate.md`](../integrations/prompts/on_story_generate.md) | Stock story authoring guide - the **entire** prompt sent to `agent_cmd` for `crit story`, principles + JSON shape included |
-| [`integrations/prompts/examples/`](../integrations/prompts/examples/) | Optional playbooks (large-PR batching, AGENTS.md extraction, etc.) |
+| [`integrations/prompts/examples/`](../integrations/prompts/examples/) | Optional playbooks (large-PR batching, AGENTS.md extraction, review rules, etc.) |
 
 Copy the defaults with `cd ~ && crit install prompts` (global) or `crit install prompts` from your repo root, wire them in `.crit.config.json` if you use non-standard paths, and customize from there.
 
@@ -141,6 +141,10 @@ Templates receive these variables (snake_case in templates):
 | `{{.state}}` | The reviewer's response: `commented`, `approved` or `changes_requested`. Finish without a choice (older clients, the one-click button) is `approved` when no comment is open, else `commented` |
 | `{{.summary}}` | The reviewer's optional summary, empty when none |
 | `{{.responder}}` | Who responded on crit-web when a crit-web response ended the wait (`crit fetch --wait`, `crit share --wait`, or a waiting daemon), e.g. `Ana` or `deploy-bot (service account)`; empty for a local Finish |
+| `{{.review_id}}` | ID of the review in `crit resume` and `crit cleanup`. Empty for plan and `--output` reviews |
+| `{{.has_remarks}}` | `true` when the review has comments or summaries to process. With `cleanup_on_approve: false`, those an earlier approval covered do not count |
+| `{{.stock_prompt}}` | Crit's built-in prompt for this finish, rendered. Use it to add to the built-in text instead of copying it |
+| `{{.cleanup_cmd}}` | Command that deletes this approved review, for an agent that does it in place of `cleanup_on_approve`. Empty when that setting is off, when the review has no remarks, and for plan and `--output` reviews. See [Keeping a review until the agent is done](#keeping-a-review-until-the-agent-is-done) |
 | `{{.unresolved_count}}` | Open comments at finish time. On approve this can be above zero: the stock approve template then says "Approved with comments: make these last changes, then you're done. Don't start another review round." |
 | `{{.total_count}}` | Total comments in the session |
 | `{{.files_with_comments}}` | List of file paths with unresolved comments |
@@ -152,6 +156,22 @@ Templates receive these variables (snake_case in templates):
 | `{{.session_stats.comments_submitted}}` | Comments you submitted |
 
 **Conditionals:** [Go `text/template` syntax](https://pkg.go.dev/text/template), e.g. `{{if gt .unresolved_count 10}}…{{else}}…{{end}}`.
+
+### Keeping a review until the agent is done
+
+`cleanup_on_approve` deletes the review right after Approve, before the agent can read it. An approve prompt that shows `{{.cleanup_cmd}}` takes the deletion over: Crit keeps the review, and the agent runs the command once it is done with it. If the agent never does, the review goes with the other stale ones (`stale_review_days`).
+
+```text
+{{.stock_prompt}}{{if and .review_id .has_remarks}}
+
+Summarize the review at {{.review_path}} in CHANGELOG.md.{{if .cleanup_cmd}} Then run `{{.cleanup_cmd}}`.{{end}}{{end}}
+```
+
+The command refuses when anything was said in the review since it was printed: a comment, an edit, a reply (the agent's too), a new response or round. `crit resume --list --json` prints the current command for every approved review with remarks that is still stored. A live or preview daemon left running after Approve is stopped first.
+
+### Turning review comments into project rules
+
+The `review-rules` skill (Claude Code: `/crit:review-rules` from the plugin, `/review-rules` from `crit install claude-code`) turns your comments into rules in `REVIEW.md`, `AGENTS.md` or `CLAUDE.md`, asks you to accept them, and then deletes the review if `cleanup_on_approve` is on. To run it after every Approve with comments, copy both files from [`integrations/prompts/examples/review-rules/`](../integrations/prompts/examples/review-rules/) to your prompts directory. Every agent gets these prompts, but the skill ships only for Claude Code.
 
 ### Finish prompt checks
 

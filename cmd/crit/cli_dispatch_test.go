@@ -141,7 +141,7 @@ func TestRootHelpAliasesAndHiddenOmission(t *testing.T) {
 			if !strings.Contains(out, "crit — inline code review") {
 				t.Fatalf("root help missing heading:\n%s", out)
 			}
-			for _, hidden := range []string{"plan-hook", "_serve"} {
+			for _, hidden := range []string{"plan-hook", "review-rules-hook", "_serve"} {
 				if strings.Contains(out, hidden) {
 					t.Fatalf("root help unexpectedly lists hidden command %q:\n%s", hidden, out)
 				}

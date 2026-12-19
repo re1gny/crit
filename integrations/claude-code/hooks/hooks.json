@@ -1,5 +1,5 @@
 {
-  "description": "Intercept plan mode exit for inline review via crit",
+  "description": "Intercept plan mode exit for inline review via crit, and point agents to the project's REVIEW.md",
   "hooks": {
     "PermissionRequest": [
       {
@@ -9,6 +9,28 @@
             "type": "command",
             "command": "crit plan-hook",
             "timeout": 345600
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "crit review-rules-hook",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "crit review-rules-hook",
+            "timeout": 10
           }
         ]
       }

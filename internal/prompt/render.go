@@ -101,6 +101,9 @@ type FinishResult struct {
 	Prompt  string
 	Meta    *Meta
 	Problem *Problem
+	// CleanupDeferred is set when Prompt contains the context's CleanupCmd: the
+	// agent deletes the review, so cleanup_on_approve must not.
+	CleanupDeferred bool
 }
 
 // RenderFinish produces the finish prompt for stdout, the finish modal, and API JSON.
@@ -112,14 +115,24 @@ func RenderFinish(globalPrompts, projectPrompts map[string]string, projectDir, h
 	if t == nil {
 		return FinishResult{Prompt: "Review finished."}
 	}
-	rendered, err := Render(t.text, ctx)
+	rendered, err := Render(t.text, ctx.withStockPrompt())
 	if err != nil {
 		return FinishResult{Problem: t.problem(err)}
 	}
 	return FinishResult{
-		Prompt: strings.TrimRight(rendered, "\n"),
-		Meta:   &Meta{Hook: t.hook, TemplateSource: t.source},
+		Prompt:          strings.TrimRight(rendered, "\n"),
+		Meta:            &Meta{Hook: t.hook, TemplateSource: t.source},
+		CleanupDeferred: ctx.CleanupCmd != "" && strings.Contains(rendered, ctx.CleanupCmd),
 	}
+}
+
+func (c Context) withStockPrompt() Context {
+	if text, _, ok := LoadStockTemplate(HookForFinish(c.Approved), c.Mode); ok {
+		if rendered, err := Render(text, c); err == nil {
+			c.stockPrompt = strings.TrimRight(rendered, "\n")
+		}
+	}
+	return c
 }
 
 // HookResult holds a rendered non-finish hook (e.g. on_story_generate).

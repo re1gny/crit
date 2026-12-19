@@ -23,7 +23,7 @@ Safe to re-run. Existing files are skipped (use `--force` to overwrite).
 
 | Tool | Install command | Project destination | Global destination |
 |------|----------------|---------------------|--------------------|
-| Claude Code | `crit install claude-code` | `.claude/skills/crit/SKILL.md` + `crit-cli` + `crit-story` | `~/.claude/skills/crit{,-cli,-story}/SKILL.md` |
+| Claude Code | `crit install claude-code` | `.claude/skills/crit/SKILL.md` + `crit-cli` + `crit-story` + `review-rules` | `~/.claude/skills/{crit,crit-cli,crit-story,review-rules}/SKILL.md` |
 | Cursor | `crit install cursor` | `.cursor/skills/crit/SKILL.md` + `crit-cli` + `crit-story` | (project only - Cursor has no stable user-level config dir) |
 | GitHub Copilot | `crit install github-copilot` | `.github/skills/crit{,-cli,-story}/SKILL.md` | `~/.agents/skills/crit{,-cli,-story}/SKILL.md` |
 | OpenCode | `crit install opencode` | `.opencode/commands/crit.md` + `crit-story.md` + skills + plugin | `~/.config/opencode/commands/` + `~/.agents/skills/` + plugins |
@@ -47,6 +47,8 @@ For the full experience, install via the plugin marketplace. This gives you:
 - A `/crit` slash command for the review loop
 - A model-discoverable `crit-cli` skill for review files, `crit comment`, `crit pull/push`, etc.
 - A wording-gated `/crit-story` skill for chaptered diff overviews that then continues the `/crit` review loop
+- A `/crit:review-rules` skill that turns your review comments into project rules, and can [run after every Approve](../docs/agent-prompts.md#turning-review-comments-into-project-rules)
+- A hook that tells every session and subagent where the project's `REVIEW.md` is, if there is one. It calls `crit review-rules-hook`, so update the `crit` binary before the plugin: an older one takes the command for a file to review and fails at every session and subagent start
 
 ```
 claude plugin marketplace add tomasz-tomczyk/crit
@@ -60,12 +62,12 @@ The marketplace manifest lives at the repo root (`.claude-plugin/marketplace.jso
 | | `crit install claude-code` | Plugin marketplace |
 |---|---|---|
 | **Scope** | Per-project (committed to repo), or user-wide with `cd ~ && crit install claude-code` | User-wide |
-| **What's installed** | `/crit`, `crit-cli` and `crit-story` skills | `/crit`, `crit-cli` and `/crit-story`, plus the plan-mode review hook |
+| **What's installed** | `/crit`, `crit-cli`, `crit-story` and `review-rules` skills | The same skills, plus the plan-mode review hook and the `REVIEW.md` hook |
 | **Plan mode** | Ask for the review yourself with `/crit` | Hook intercepts `ExitPlanMode` and opens Crit for review automatically |
 | **Good for** | Teams - everyone gets the integration when they clone | Individual users - works across all projects |
 | **Setup** | Run once per project | Install once, works everywhere |
 
-Both give you the `/crit` review loop and the `crit-cli` skill, which teaches the agent `crit comment`, the review file format, `crit pull/push` and resolving comments without opening the browser loop. Only the plugin marketplace adds the plan-mode hook.
+Both give you the `/crit` review loop and the `crit-cli` skill, which teaches the agent `crit comment`, the review file format, `crit pull/push` and resolving comments without opening the browser loop. Only the plugin marketplace adds the hooks.
 
 ## Claude Code plan approval mode
 

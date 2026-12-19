@@ -81,7 +81,7 @@ func reviewRepoName(critPath string) string {
 	if err != nil || cj.CWD == "" {
 		return currentRepoName()
 	}
-	return session.RepoNameFor("", repoRootIn(cj.CWD))
+	return session.RepoNameFor("", vcs.RepoRootIn(cj.CWD))
 }
 
 // isPlanReviewPath reports whether critPath is under a state root's plans
@@ -99,21 +99,6 @@ func isPlanReviewPath(critPath string) bool {
 		}
 	}
 	return false
-}
-
-// repoRootIn returns the root of the git, jj or Sapling repository holding
-// dir, or "" when dir is in none.
-func repoRootIn(dir string) string {
-	if out, err := vcs.RunGitInDir(dir, "rev-parse", "--show-toplevel"); err == nil {
-		return strings.TrimSpace(out)
-	}
-	if out, err := vcs.JJCommandInDir(dir, "root"); err == nil {
-		return strings.TrimSpace(out)
-	}
-	if out, err := vcs.SLCommandInDir(dir, "root"); err == nil {
-		return strings.TrimSpace(out)
-	}
-	return ""
 }
 
 func postPreviewShare(htmlPath, svcURL, authToken, org, visibility string) (string, error) {

@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -273,5 +274,89 @@ func TestRenderProjectPromptPreview_DiscoveredUnresolved(t *testing.T) {
 	preview := getPromptConfig(t, s, "/api/config").Preview
 	if !strings.Contains(preview, "Discovered unresolved hook.") {
 		t.Fatalf("preview = %q, want discovered unresolved text", preview)
+	}
+}
+
+// The waiting client must not delete the review when the prompt leaves that to
+// the agent, or when cleanup_on_approve is off in the daemon's project.
+func TestFinish_KeepReview(t *testing.T) {
+	const key = "aaaaaaaaaaaa"
+	const template = `{"cleanup_on_approve":%v,"prompts":{"on_finish_approved":"inline:{{.has_remarks}} {{.review_id}}{{if .cleanup_cmd}} {{.cleanup_cmd}}{{end}}"}}`
+	tests := []struct {
+		name       string
+		setup      func(*Session)
+		body       string
+		elsewhere  bool
+		cleanupOff bool
+		want       bool
+		wantPrompt string // a prompt without the cleanup command
+	}{
+		{name: "comment", setup: func(s *Session) { s.AddReviewComment("rename", "me", "") }, body: `{"state":"approved"}`, want: true},
+		{name: "summary only", body: `{"state":"approved","body":"ship it"}`, want: true},
+		{name: "summary of an earlier round", setup: func(s *Session) {
+			s.AddLocalResponse(session.ResponseChangesRequested, "split this", "me", "", nil)
+		}, body: `{"state":"approved"}`, want: true},
+		{name: "round that is not saved yet", setup: func(s *Session) { s.ReviewRound = 2 }, body: `{"state":"approved","body":"ship it"}`, want: true},
+		{name: "cleanup_on_approve is off", body: `{"state":"approved","body":"ship it"}`, cleanupOff: true, want: true, wantPrompt: "true " + key},
+		{name: "cleanup_on_approve is off and an earlier approval covered the remarks", setup: func(s *Session) {
+			c := s.AddReviewComment("rename", "me", "")
+			s.AddLocalResponse(session.ResponseApproved, "", "me", "", []string{c.ID})
+		}, body: `{"state":"approved"}`, cleanupOff: true, want: true, wantPrompt: "false " + key},
+		{name: "no remarks", body: `{"state":"approved"}`, wantPrompt: "false " + key},
+		{name: "not approved", body: `{"state":"changes_requested","body":"split this"}`},
+		{name: "stored outside the reviews folder", body: `{"state":"approved","body":"ship it"}`, elsewhere: true, wantPrompt: "true "},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			home := t.TempDir()
+			testutil.SetHome(t, home)
+			testutil.WriteFile(t, filepath.Join(home, ".crit.config.json"), fmt.Sprintf(template, !tt.cleanupOff))
+			s, sess := newTestServer(t)
+			s.homeDir = home
+			sess.SessionKey = key
+			sess.OutputDir = ""
+			sess.ReviewFilePath = filepath.Join(home, ".crit", "reviews", key)
+			if tt.elsewhere {
+				sess.ReviewFilePath = filepath.Join(t.TempDir(), key)
+			}
+			if tt.setup != nil {
+				tt.setup(sess)
+			}
+
+			cycle := httptest.NewRecorder()
+			done := make(chan struct{})
+			sess.SetAwaitingFirstReview(true)
+			go func() {
+				defer close(done)
+				s.ServeHTTP(cycle, httptest.NewRequest("POST", "/api/review-cycle", nil))
+			}()
+			waitHealthReviewClients(t, s, 1)
+			finish := httptest.NewRecorder()
+			s.ServeHTTP(finish, httptest.NewRequest("POST", "/api/finish", strings.NewReader(tt.body)))
+			if finish.Code != http.StatusOK {
+				t.Fatalf("finish status = %d body=%s", finish.Code, finish.Body.String())
+			}
+			<-done
+
+			var resp struct {
+				Prompt     string `json:"prompt"`
+				KeepReview bool   `json:"keep_review"`
+			}
+			if err := json.Unmarshal(cycle.Body.Bytes(), &resp); err != nil {
+				t.Fatal(err)
+			}
+			if resp.KeepReview != tt.want {
+				t.Fatalf("keep_review = %v, want %v (prompt %q)", resp.KeepReview, tt.want, resp.Prompt)
+			}
+			if tt.wantPrompt != "" && resp.Prompt != tt.wantPrompt {
+				t.Errorf("prompt = %q, want %q", resp.Prompt, tt.wantPrompt)
+			}
+			if !tt.want || tt.wantPrompt != "" {
+				return
+			}
+			if _, cmd, _ := strings.Cut(resp.Prompt, "crit cleanup "+key+" --if-match "); session.CleanupApprovedReview(key, cmd) != nil {
+				t.Errorf("prompt = %q, want a command that deletes the recorded review", resp.Prompt)
+			}
+		})
 	}
 }

@@ -7,10 +7,13 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
+	integrationassets "github.com/tomasz-tomczyk/crit/integrations"
 	"github.com/tomasz-tomczyk/crit/internal/testutil"
 )
 
@@ -111,7 +114,7 @@ func TestIntegrationMap_SnapshotGlobalRouting(t *testing.T) {
 		kind       globalDestKind
 	}
 	expected := map[string][]want{
-		"claude-code": {{"", globalDestNone}, {"", globalDestNone}, {"", globalDestNone}},
+		"claude-code": {{"", globalDestNone}, {"", globalDestNone}, {"", globalDestNone}, {"", globalDestNone}},
 		"cursor":      {{"", globalDestNone}, {"", globalDestNone}, {"", globalDestNone}},
 		"codex":       {{"", globalDestNone}, {"", globalDestNone}, {"", globalDestNone}},
 		"qwen":        {{"", globalDestNone}, {"", globalDestNone}, {"", globalDestNone}},
@@ -1178,4 +1181,22 @@ func TestInstallGeminiSettings(t *testing.T) {
 			t.Error("exit_plan_mode hook not added")
 		}
 	})
+}
+
+// crit takes an unknown command for a file to review, so a misspelled hook
+// would start a daemon every time it runs.
+func TestClaudeCodeHooksRunKnownCommands(t *testing.T) {
+	data, err := integrationassets.FS.ReadFile("integrations/claude-code/hooks/hooks.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	commands := regexp.MustCompile(`"command": "crit ([a-z-]+)`).FindAllStringSubmatch(string(data), -1)
+	if len(commands) == 0 {
+		t.Fatal("no crit hooks found")
+	}
+	for _, match := range commands {
+		if !slices.ContainsFunc(commandRegistry, func(c commandDescriptor) bool { return c.name == match[1] }) {
+			t.Errorf("hooks.json runs unknown command %q", match[1])
+		}
+	}
 }

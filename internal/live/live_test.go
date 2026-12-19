@@ -623,9 +623,9 @@ func TestRunLive_ColdStartBrowserOwnership(t *testing.T) {
 				return daemon.SessionEntry{PID: os.Getpid(), Port: 43123}, nil
 			}
 			clientRan := false
-			runLiveClient = func(daemon.SessionEntry, string, bool) bool {
+			runLiveClient = func(daemon.SessionEntry, string, bool) (bool, bool) {
 				clientRan = true
-				return false
+				return false, false
 			}
 			signalHandlerInstalled := false
 			var gotSignals []os.Signal
@@ -697,12 +697,12 @@ func TestConnectToLiveDaemon_LaunchesBrowserWhenNoneAttached(t *testing.T) {
 		browserCalls <- browserCall{url: url, openCmd: openCmd}
 	}
 	clientRan := false
-	runLiveClient = func(gotEntry daemon.SessionEntry, gotKey string, _ bool) bool {
+	runLiveClient = func(gotEntry daemon.SessionEntry, gotKey string, _ bool) (bool, bool) {
 		clientRan = true
 		if gotEntry.Port != entry.Port || gotKey != key {
 			t.Fatalf("run client with entry/key = %+v/%q, want %+v/%q", gotEntry, gotKey, entry, key)
 		}
-		return false
+		return false, false
 	}
 
 	if !connectToLiveDaemon(key, false, "custom-open", false) {
@@ -755,7 +755,7 @@ func TestConnectToLiveDaemon_RespectsNoOpen(t *testing.T) {
 	launchLiveBrowser = func(string, string) {
 		browserOpenCalls++
 	}
-	runLiveClient = func(daemon.SessionEntry, string, bool) bool { return false }
+	runLiveClient = func(daemon.SessionEntry, string, bool) (bool, bool) { return false, false }
 
 	if !connectToLiveDaemon(key, true, "custom-open", false) {
 		t.Fatal("connectToLiveDaemon returned false")
@@ -1537,7 +1537,7 @@ func TestConnectToLiveDaemon_QuietSuppressesStatus(t *testing.T) {
 		t.Fatalf("write session file: %v", err)
 	}
 
-	runLiveClient = func(daemon.SessionEntry, string, bool) bool { return false }
+	runLiveClient = func(daemon.SessionEntry, string, bool) (bool, bool) { return false, false }
 	launchLiveBrowser = func(string, string) {}
 
 	old := os.Stderr

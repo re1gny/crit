@@ -201,7 +201,7 @@ exact file-mode session, or use --all to stop every daemon.`},
 	{name: "status", handler: runStatus, help: `Usage: crit status [--json]
 
 Show active session IDs and review paths, daemon status, and comment counts.`},
-	{name: "resume", handler: runResume, help: `Usage: crit resume [--list | <id>] [review options]
+	{name: "resume", handler: runResume, help: `Usage: crit resume [--list [--json] | <id>] [review options]
 
 Pick a stored review to reopen. Without arguments this shows an interactive
 list of every review in crit's state directory (~/.local/state/crit/reviews,
@@ -211,6 +211,9 @@ daemon has stopped. Pass a session ID to skip the picker.
 
 Options:
   -l, --list               Print the list instead of opening the picker
+      --json               With --list: print JSON, with whether each review is
+                           approved, its remarks still to process and, if
+                           cleanup_on_approve is on, the command that deletes it
 
 Any other option is passed through to the review, so flags like --no-open work.
 Reviews stored elsewhere are not listed: reopen a plan with
@@ -219,8 +222,13 @@ crit plan --name <slug>, and an --output review with crit --session <id>.`},
 
 Show lifetime review statistics.`},
 	{name: "cleanup", handler: runCleanup, help: `Usage: crit cleanup [--days N] [--force]
+       crit cleanup <id> --if-match <fingerprint>
 
-Delete stale review files. The default age is seven days.`},
+Delete stale review files. The default age is seven days.
+
+With a session ID, delete that one review unless it has changed since the
+command was printed. "crit resume --list --json" prints this command for each
+approved review with comments or summaries while cleanup_on_approve is on.`},
 	{name: "migrate-xdg", handler: runMigrateXDG, help: `Usage: crit migrate-xdg [--dry-run]
 
 Move crit's files from the old location (~/.crit.config.json and ~/.crit/)
@@ -238,6 +246,9 @@ Options:
 	{name: "plan-hook", handler: runPlanHookCommand, help: `Usage: crit plan-hook [--mode claude|codex]
 
 Run the internal plan hook.`, hidden: true},
+	{name: "review-rules-hook", handler: runReviewRulesHook, help: `Usage: crit review-rules-hook
+
+Run the internal agent hook that points to the project's REVIEW.md.`, hidden: true},
 	{name: "_serve", handler: runServe, help: `Usage: crit _serve [options]
 
 Run the internal foreground review server.`, hidden: true},

@@ -54,7 +54,7 @@ func (t resolvedTemplate) check(mode string, approved bool) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	data := sampleContext(mode, approved).TemplateData()
+	data := sampleContext(mode, approved).withStockPrompt().TemplateData()
 	if err := checkFields(tmpl, data); err != nil {
 		return "", err
 	}
@@ -74,6 +74,8 @@ func sampleContext(mode string, approved bool) Context {
 		CommentsAllCmd:         "crit comments --json --all " + reviewPath,
 		NextRoundCmd:           "crit --session example",
 		SessionKey:             "example",
+		ReviewID:               "example",
+		HasRemarks:             true,
 		UnresolvedCount:        1,
 		TotalCount:             2,
 		FilesWithComments:      []string{"example.go"},
@@ -92,6 +94,7 @@ func sampleContext(mode string, approved bool) Context {
 		ctx.UnresolvedCount = 0
 		ctx.FilesWithComments = nil
 		ctx.CommentsUnresolvedJSON = "[]"
+		ctx.CleanupCmd = "crit cleanup example --if-match example"
 	}
 	return ctx
 }

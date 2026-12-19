@@ -4,12 +4,14 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/tomasz-tomczyk/crit/internal/session"
+	"github.com/tomasz-tomczyk/crit/internal/testutil"
 )
 
 // fakeCritWeb serves one review's comments, responses and status. The
@@ -18,6 +20,7 @@ type fakeCritWeb struct {
 	mu        sync.Mutex
 	responses []map[string]any
 	status    []map[string]any
+	failPull  bool
 }
 
 func (f *fakeCritWeb) addResponse(id, state, author string, owner bool) {
@@ -42,6 +45,8 @@ func (f *fakeCritWeb) serve(t *testing.T) *httptest.Server {
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/comments"):
 			_, _ = w.Write([]byte("[]"))
+		case strings.HasSuffix(r.URL.Path, "/responses") && f.failPull:
+			http.Error(w, "down", http.StatusInternalServerError)
 		case strings.HasSuffix(r.URL.Path, "/responses"):
 			_ = json.NewEncoder(w).Encode(f.responses)
 		case strings.HasSuffix(r.URL.Path, "/status"):
@@ -122,6 +127,62 @@ func TestReviewCycle_RemoteResponseFinishes(t *testing.T) {
 		if r.Origin == session.ResponseOriginLocal {
 			t.Errorf("a remote finish recorded a local response: %+v", r)
 		}
+	}
+}
+
+func TestReviewCycle_RemoteApprovalKeepsReview(t *testing.T) {
+	const key = "aaaaaaaaaaaa"
+	tests := []struct {
+		name     string
+		failPull bool
+	}{
+		{name: "submitted before the latest local response"},
+		{name: "response could not be pulled", failPull: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			web := &fakeCritWeb{failPull: tt.failPull}
+			ts := web.serve(t)
+			s, sess := newShareTestServer(t, ts.URL, true)
+			home := t.TempDir()
+			testutil.SetHome(t, home)
+			testutil.WriteFile(t, filepath.Join(home, ".crit.config.json"),
+				`{"prompts":{"on_finish_approved":"inline:Approved.{{if .cleanup_cmd}} {{.cleanup_cmd}}{{end}}"}}`)
+			s.homeDir = home
+			s.remotePollInterval = 10 * time.Millisecond
+			sess.SessionKey = key
+			sess.OutputDir = ""
+			sess.ReviewFilePath = filepath.Join(home, ".crit", "reviews", key)
+			sess.SetSharedTarget(ts.URL+"/r/abc123", ts.URL, "delete-tok")
+			sess.AddReviewComment("rename", "me", "")
+			sess.AddLocalResponse(session.ResponseChangesRequested, "", "me", "", nil)
+			if err := sess.SyncWriteFiles(); err != nil {
+				t.Fatal(err)
+			}
+
+			done := startReviewCycle(t, s, sess)
+			web.addResponse("srv-new", "approved", "Ana", false)
+			select {
+			case w := <-done:
+				var resp struct {
+					KeepReview bool             `json:"keep_review"`
+					Prompt     string           `json:"prompt"`
+					Response   session.Response `json:"response"`
+				}
+				if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil || !resp.KeepReview {
+					t.Errorf("keep_review missing in %s (%v)", w.Body.String(), err)
+				}
+				if pulled := resp.Response.ExternalID == "srv-new"; pulled == tt.failPull {
+					t.Errorf("response pulled = %v, want %v", pulled, !tt.failPull)
+				}
+				_, fingerprint, _ := strings.Cut(resp.Prompt, " --if-match ")
+				if err := session.CleanupApprovedReview(key, fingerprint); err != nil {
+					t.Errorf("command in %q: %v", resp.Prompt, err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("review-cycle did not return after a crit-web approval")
+			}
+		})
 	}
 }
 

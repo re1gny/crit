@@ -78,8 +78,9 @@ crit live <url>               # Review a running web app in live mode (also: cri
 crit preview <file.html>      # Review a local HTML file in preview mode (also: crit <file.html>); an Excalidraw scene (crit <file.excalidraw>) previews as a canvas
 crit stop [--all]             # Stop daemon for current directory; --all stops every daemon
 crit status [--json]          # Show review file path, daemon status, comment stats
-crit resume [--list | <id>]   # Pick a stored review to reopen (interactive list of every state folder's reviews/)
+crit resume [--list [--json] | <id>]  # Pick a stored review to reopen (interactive list of every state folder's reviews/); --json adds the approved flag, the remarks still to process and, while cleanup_on_approve is on, an approved review's cleanup_cmd
 crit cleanup [--days N] [--force]  # Delete stale review files from every state folder's reviews/
+crit cleanup <id> --if-match <fingerprint>  # Delete one approved review unless it changed since the command was printed (the prompts' {{.cleanup_cmd}})
 crit migrate-xdg [--dry-run]       # Move ~/.crit.config.json and ~/.crit/ to the XDG folders (transitional)
 crit pull [pr-number]         # Fetch GitHub PR comments into the review file
 crit push [--dry-run] [--event <type>] [-m <msg>] [--commit <sha>] [pr]  # Post review comments as a GitHub PR review
@@ -96,6 +97,7 @@ crit install <agent>          # Install integration config for an AI tool
 crit auth ...                 # Auth flow for hosted crit-web (login/logout)
 crit plan [...]               # Plan-file workflow
 crit plan-hook [--mode claude|codex]  # Internal hook used by agent plan flows
+crit review-rules-hook        # Internal SessionStart/SubagentStart hook: points the agent to the project's REVIEW.md
 crit check                    # Self-check (env, git, gh availability)
 crit _serve                   # Internal: foreground server (used by daemon spawn)
 crit --version | -v           # Version
@@ -120,7 +122,7 @@ Config keys: `port`, `host`, `no_open`, `share_url`, `quiet`, `output`, `author`
 - `agent_cmd`, `auth_token`, `share_url`, `proxy_auth`, `plan_approve_mode`, `close_on_approve_after_ms`, `stale_review_days`, and `remote_images` are **global config only**; project-level config cannot override (security — prevents malicious repos from hijacking the agent command, redirecting share requests to an attacker-controlled host, weakening Claude Code permissions, or forcing a reviewer's tab to auto-close, or shortening review retention for every project, or making the reviewer's browser fetch agent-chosen URLs)
 - `close_on_approve_after_ms` (default: unset/disabled) — auto-close the review tab N ms after Approve with no unresolved comments; negative values are treated as unset. Not included in `crit config --generate` scaffolding.
 - `proxy_auth` (default: `false`) — when `true`, terminal `crit share` / `crit fetch` / `crit unpublish` are blocked (SSO proxy); the browser UI uses a popup relay instead. Global-only for security. See proxy-auth transport rules.
-- `cleanup_on_approve` (default: `true`) — auto-delete review file when reviewer approves with no unresolved comments
+- `cleanup_on_approve` (default: `true`) — auto-delete review file when reviewer approves. When the approve prompt shows `{{.cleanup_cmd}}`, the agent deletes the review instead. The daemon decides for a waiting client (`keep_review` in the finish payload)
 - `stale_review_days` (default: `14`) — age in days after which the background sweep started by `crit review` / `crit plan` deletes an untouched review; unset or non-positive values use the default. Not included in `crit config --generate` scaffolding.
 - `notify_on_round_ready` (default: `false`) — opt in to a desktop notification when a review round becomes ready for the human. On macOS, install `terminal-notifier` so the notification's click action opens the review URL; without it, clicking falls back to AppleScript `display notification`, which macOS attributes to Script Editor instead of the browser
 - `remote_images` (default: `[]`) — hosts whose http(s) images and media the review page loads without a click (`"img.shields.io"`, `"*.example.com"` = subdomains only, `"*"` = any). Goes into the page CSP (`img-src`/`media-src`, `internal/server/csp.go`) and into index.html's `crit-remote-images` meta tag for `web/crit-remote-images.js`. Invalid entries are dropped with a stderr warning; a project-level value is ignored with a warning.
@@ -382,7 +384,7 @@ When the agent runs `crit` again (or calls `POST /api/round-complete`):
 3. **`crit plan.md`**: looks up daemon by hash(cwd + "plan.md") — reuses if alive, starts new if dead
 4. **Ctrl+C**: kills the daemon the client started
 5. **`crit stop`**: stops daemon for current cwd; `crit stop --all` stops every daemon. Both ask for a graceful stop via `POST /api/shutdown` first and fall back to signals
-6. **Approve**: the approving client asks for `POST /api/shutdown`, waits for the daemon to exit, and only then applies `cleanup_on_approve`, under the session lock and only if no other daemon took the key over. A stopping daemon can still write the review, so never remove it earlier
+6. **Approve**: the approving client asks for `POST /api/shutdown`, waits for the daemon to exit, and only then applies `cleanup_on_approve` (unless the finish payload has `keep_review`), under the session lock and only if no other daemon took the key over. A stopping daemon can still write the review, so never remove it earlier
 7. **Lifetime**: daemon runs until approved or killed (Ctrl+C, `crit stop`, or SIGINT/SIGTERM/SIGHUP). No idle timeout — walking away from a review session is fine.
 
 ### Deferred initialization & readiness

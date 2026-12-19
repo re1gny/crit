@@ -181,7 +181,7 @@ func TestRunReview_DefaultKey_StartsNewDaemon(t *testing.T) {
 	t.Cleanup(func() { startDaemonForReview = origStart })
 
 	origClient := runReviewClientForReview
-	runReviewClientForReview = func(daemon.SessionEntry, string, bool) bool { return false }
+	runReviewClientForReview = func(daemon.SessionEntry, string, bool) (bool, bool) { return false, false }
 	t.Cleanup(func() { runReviewClientForReview = origClient })
 
 	orig := ResolveServerConfigFn
@@ -204,5 +204,45 @@ func TestRunReview_DefaultKey_StartsNewDaemon(t *testing.T) {
 	}
 	if !strings.Contains(stderr, "Note: scanning") {
 		t.Fatalf("stderr = %q, want file-scan note", stderr)
+	}
+}
+
+func TestRunReview_CleanupOnApprove(t *testing.T) {
+	const key = "839f3b4cd5d6"
+	for _, deferred := range []bool{false, true} {
+		t.Run(strconv.FormatBool(deferred), func(t *testing.T) {
+			testutil.SetHome(t, t.TempDir())
+			dir := seedReview(t, key, approvedReview("2026-03-01T10:00:00Z"))
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				status := "ok"
+				if r.URL.Path == "/api/shutdown" {
+					status = "stopping"
+				}
+				_ = json.NewEncoder(w).Encode(map[string]string{"status": status})
+			}))
+			t.Cleanup(ts.Close)
+			port, _ := strconv.Atoi(ts.URL[strings.LastIndex(ts.URL, ":")+1:])
+			if err := daemon.WriteSessionFile(key, daemon.SessionEntry{PID: os.Getpid(), Port: port, CWD: t.TempDir(), ReviewPath: dir}); err != nil {
+				t.Fatal(err)
+			}
+
+			origConfig, origClient, origWait := ResolveServerConfigFn, runReviewClientForReview, waitForDaemonExit
+			t.Cleanup(func() {
+				ResolveServerConfigFn, runReviewClientForReview, waitForDaemonExit = origConfig, origClient, origWait
+			})
+			ResolveServerConfigFn = func([]string) (*CLIReviewConfig, error) {
+				return &CLIReviewConfig{SessionID: key, NoOpen: true, Quiet: true}, nil
+			}
+			runReviewClientForReview = func(daemon.SessionEntry, string, bool) (bool, bool) { return true, deferred }
+			waitForDaemonExit = func(int) bool { return true }
+
+			if err := RunReview(nil); err != nil {
+				t.Fatal(err)
+			}
+			_, err := os.Stat(filepath.Join(dir, "review.json"))
+			if kept := err == nil; kept != deferred {
+				t.Errorf("review kept = %v, want %v", kept, deferred)
+			}
+		})
 	}
 }

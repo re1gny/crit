@@ -104,6 +104,18 @@ func RepoRoot() (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
+// MainWorktree returns the root of the main working copy of dir's git
+// repository: the same folder from every linked worktree. For a bare
+// repository or a submodule it is the git directory.
+func MainWorktree(dir string) (string, error) {
+	out, err := runGit(context.Background(), dir, "worktree", "list", "--porcelain")
+	if err != nil {
+		return "", err
+	}
+	first, _, _ := strings.Cut(string(out), "\n")
+	return strings.TrimSpace(strings.TrimPrefix(first, "worktree ")), nil
+}
+
 var (
 	defaultBranchOnce     sync.Once
 	defaultBranchResult   string

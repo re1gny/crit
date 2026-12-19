@@ -16,6 +16,13 @@ import (
 )
 
 func RunCleanup(args []string) error {
+	if len(args) > 0 && daemon.ValidSessionKey(args[0]) {
+		return cleanupOne(args[0], args[1:])
+	}
+	return cleanupStale(args)
+}
+
+func cleanupStale(args []string) error {
 	days := 7
 	force := false
 	for i := 0; i < len(args); i++ {
@@ -33,7 +40,7 @@ func RunCleanup(args []string) error {
 		case "--force":
 			force = true
 		default:
-			fmt.Fprintf(os.Stderr, "Usage: crit cleanup [--days N] [--force]\n")
+			fmt.Fprint(os.Stderr, cleanupUsage)
 			return clicmd.ExitError{Code: 1, Err: errors.New("exit")}
 		}
 	}
@@ -73,6 +80,20 @@ func RunCleanup(args []string) error {
 
 	deleted := deleteStaleReviews(stale)
 	fmt.Printf("Deleted %d review file%s.\n", deleted, clicmd.Plural(deleted))
+	return nil
+}
+
+const cleanupUsage = "Usage: crit cleanup [--days N] [--force]\n       crit cleanup <id> --if-match <fingerprint>\n"
+
+func cleanupOne(key string, args []string) error {
+	if len(args) != 2 || args[0] != "--if-match" {
+		fmt.Fprint(os.Stderr, cleanupUsage)
+		return clicmd.ExitError{Code: 1, Err: errors.New("exit")}
+	}
+	if err := session.CleanupApprovedReview(key, args[1]); err != nil {
+		return err
+	}
+	fmt.Printf("Deleted review %s.\n", key)
 	return nil
 }
 

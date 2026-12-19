@@ -170,7 +170,7 @@ func RunPlan(args []string) error {
 		installDaemonSignalHandler(entry)
 	}
 
-	approved := daemon.RunReviewClient(entry, key, quiet)
+	approved, _ := daemon.RunReviewClient(entry, key, quiet)
 	stopDaemonOnApproval(approved, entry, key, config.LoadProjectConfig(cwd).CleanupOnApproveEnabled())
 	return nil
 }
